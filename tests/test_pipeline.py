@@ -1185,9 +1185,22 @@ class TestCasa3DPipeline(unittest.TestCase):
             weights = json.loads((work / "04_splats" / "camera_group_weights.json").read_text(encoding="utf-8"))
             self.assertAlmostEqual(weights["pano360_rgb_loss_weight"], 1.15, places=2)
 
-            # Deploy parity: geffnet installed for hugoycj/DSINE-hub
+            # Deploy parity: geffnet, COLMAP 4.2.1 OpenGL/GLEW/FAISS deps, and gsplat --no-build-isolation prereqs
             for rel in ("deploy/Dockerfile", "deploy/cloud_bootstrap.sh"):
-                self.assertIn("geffnet", (REPO_ROOT / rel).read_text(encoding="utf-8"))
+                deploy_txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
+                for needle in (
+                    "geffnet",
+                    "python3-pip",
+                    "libglew-dev",
+                    "libopengl-dev",
+                    "libopenblas-dev",
+                    "liblapack-dev",
+                    "-DOPENGL_ENABLED=OFF",
+                    "-DONNX_ENABLED=OFF",
+                    "rich",
+                    "pillow_heif",
+                ):
+                    self.assertIn(needle, deploy_txt, f"{needle} missing in {rel}")
 
 
 if __name__ == "__main__":

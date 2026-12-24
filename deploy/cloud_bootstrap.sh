@@ -17,8 +17,34 @@ echo ">>> GPU detecte: $GPU_NAME (${GPU_MEM_MIB} MiB VRAM)"
 df -h . | tail -n1 || true
 free -h | head -n2 || true
 
-export TORCH_CUDA_ARCH_LIST="${TORCH_CUDA_ARCH_LIST:-8.0;8.6;8.9;9.0;12.0+PTX}"
-export MAX_JOBS="${MAX_JOBS:-4}"
+if [ -d "/usr/local/cuda/bin" ]; then
+  export CUDA_HOME="${CUDA_HOME:-/usr/local/cuda}"
+  export PATH="/usr/local/cuda/bin:${PATH}"
+  export LD_LIBRARY_PATH="/usr/local/cuda/lib64:${LD_LIBRARY_PATH:-}"
+fi
+
+GPU_CC="$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n1 | tr -d ' ' || true)"
+if [[ "$GPU_CC" =~ ^[0-9]+\.[0-9]+$ ]]; then
+  export TORCH_CUDA_ARCH_LIST="${TORCH_CUDA_ARCH_LIST:-$GPU_CC}"
+  COLMAP_CUDA_ARCHS="${COLMAP_CUDA_ARCHS:-${GPU_CC//./}}"
+else
+  export TORCH_CUDA_ARCH_LIST="${TORCH_CUDA_ARCH_LIST:-8.0;8.6;8.9;9.0;12.0+PTX}"
+  COLMAP_CUDA_ARCHS="${COLMAP_CUDA_ARCHS:-80;86;89;90;120}"
+fi
+export CUDA_ARCHITECTURES="${CUDA_ARCHITECTURES:-$COLMAP_CUDA_ARCHS}"
+
+CPU_CORES="$(nproc 2>/dev/null || echo 4)"
+MEM_GB="$(awk '/MemTotal:/ {printf "%d", $2/1048576}' /proc/meminfo 2>/dev/null || echo 16)"
+if [ -z "${MAX_JOBS:-}" ]; then
+  if [ "${MEM_GB:-16}" -ge 64 ]; then
+    MAX_JOBS=$(( CPU_CORES < 16 ? CPU_CORES : 16 ))
+  else
+    MAX_JOBS=$(( CPU_CORES < 4 ? CPU_CORES : 4 ))
+  fi
+fi
+export MAX_JOBS
+echo ">>> Build config: TORCH_CUDA_ARCH_LIST=$TORCH_CUDA_ARCH_LIST | COLMAP_CUDA_ARCHS=$COLMAP_CUDA_ARCHS | MAX_JOBS=$MAX_JOBS"
+
 export HF_HOME="${HF_HOME:-$HOME/.cache/huggingface}"
 export TORCH_HOME="${TORCH_HOME:-$HOME/.cache/torch}"
 mkdir -p "$HF_HOME" "$TORCH_HOME"
@@ -28,15 +54,17 @@ if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
   SUDO="sudo"
 fi
 
-# 1. System packages: ffmpeg, zlib/zstd (for SPZ), build toolchain, COLMAP 4.2.x libs, Node 22 + splat-transform
+# 1. System packages: ffmpeg, zlib/zstd (for SPZ), build toolchain, COLMAP 4.2.x libs (incl. OpenGL/GLEW + BLAS/LAPACK for FAISS), Node 22 + splat-transform
 if command -v apt-get >/dev/null 2>&1; then
   $SUDO apt-get update
   $SUDO apt-get install -y --no-install-recommends \
     git curl wget ca-certificates gnupg build-essential cmake ninja-build pkg-config \
-    python3-venv python3-dev ffmpeg zlib1g-dev libzstd-dev \
+    python3-venv python3-dev python3-pip ffmpeg zlib1g-dev libzstd-dev \
     libboost-program-options-dev libboost-graph-dev libboost-system-dev \
     libeigen3-dev libopenimageio-dev openimageio-tools libmetis-dev \
-    libgoogle-glog-dev libsqlite3-dev libcgal-dev libceres-dev \
+    libgoogle-glog-dev libsqlite3-dev libcgal-dev libceres-dev libsuitesparse-dev \
+    libopenblas-dev liblapack-dev \
+    libglew-dev libgl-dev libglx-dev libopengl-dev libglu1-mesa-dev \
     libcurl4-openssl-dev libssl-dev libgl1 libglib2.0-0
   $SUDO mkdir -p /usr/include/opencv4
 
@@ -64,22 +92,27 @@ if [ "$NEED_COLMAP" -eq 1 ]; then
   $SUDO git clone --depth 1 --branch 4.2.1 https://github.com/colmap/colmap.git /opt/colmap
   $SUDO cmake -S /opt/colmap -B /opt/colmap/build -GNinja \
     -DCUDA_ENABLED=ON \
-    -DCMAKE_CUDA_ARCHITECTURES="80;86;89;90;120" \
+    -DCMAKE_CUDA_ARCHITECTURES="$COLMAP_CUDA_ARCHS" \
     -DGUI_ENABLED=OFF \
+    -DOPENGL_ENABLED=OFF \
     -DMVS_ENABLED=OFF \
+    -DONNX_ENABLED=OFF \
     -DCMAKE_BUILD_TYPE=Release
   $SUDO ninja -C /opt/colmap/build -j"$MAX_JOBS" install
   $SUDO rm -rf /opt/colmap/build
 fi
 
-# 3. PyTorch 2.9.1 + cu128 (aligned with gsplat/examples/requirements.txt)
+# 3. PyTorch 2.9.1 + cu128 (aligned with gsplat/examples/requirements.txt) + build prereqs for --no-build-isolation
 PIP_FLAGS=""
 if pip3 install --help 2>&1 | grep -q -- "--break-system-packages"; then
   PIP_FLAGS="--break-system-packages"
 fi
 
-pip3 install $PIP_FLAGS -U pip setuptools wheel
+pip3 install $PIP_FLAGS --ignore-installed -U pip setuptools wheel
 pip3 install $PIP_FLAGS torch==2.9.1 torchvision==0.24.1 --index-url https://download.pytorch.org/whl/cu128
+pip3 install $PIP_FLAGS --ignore-installed \
+  ninja "numpy>=2.0,<3.0" rich pyyaml requests packaging typing-extensions \
+  "hatchling>=1.25" "hatch-vcs>=0.4"
 
 # 4. gsplat v1.6+ (main) + PPISP + fused-ssim + fused-bilagrid
 if [ ! -d "/opt/gsplat" ]; then
@@ -95,7 +128,7 @@ pip3 install $PIP_FLAGS --no-build-isolation \
 #    Includes pycolmap>=4.2.0 (COLMAP 4.2.1 rigs/frames schema & hloc@main), hatchling/hatch-vcs + moviepy/evo (DA3),
 #    geffnet (DSINE surface normals), hydra-core/iopath (SAM2), and yt-dlp[default] (2026 YouTube EJS solver with Node 22).
 pip3 install $PIP_FLAGS \
-  "yt-dlp[default]" opencv-python-headless pillow numpy scipy requests plyfile \
+  "yt-dlp[default]" opencv-python-headless pillow pillow_heif numpy scipy requests plyfile \
   "pycolmap>=4.2.0,<5" "hatchling>=1.25" "hatch-vcs>=0.4" \
   "hydra-core>=1.3.2" "iopath>=0.1.10" "moviepy==1.0.3" evo geffnet \
   "transformers>=4.46.0" accelerate timm huggingface_hub \

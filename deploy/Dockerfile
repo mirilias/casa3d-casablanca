@@ -10,14 +10,16 @@ ENV MAX_JOBS=4
 ENV HF_HOME=/cache/huggingface
 ENV TORCH_HOME=/cache/torch
 
-# 1. Core system deps, zlib/zstd (required by nianticlabs/spz), ffmpeg, and COLMAP 4.2.x CUDA build libraries
+# 1. Core system deps, zlib/zstd (required by nianticlabs/spz), ffmpeg, and COLMAP 4.2.x CUDA build libraries (incl. OpenGL/GLEW + BLAS/LAPACK for FAISS)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     git curl wget ca-certificates gnupg build-essential cmake ninja-build pkg-config \
     python3.12 python3.12-venv python3.12-dev python3-pip ffmpeg \
     zlib1g-dev libzstd-dev \
     libboost-program-options-dev libboost-graph-dev libboost-system-dev \
     libeigen3-dev libopenimageio-dev openimageio-tools libmetis-dev \
-    libgoogle-glog-dev libsqlite3-dev libcgal-dev libceres-dev \
+    libgoogle-glog-dev libsqlite3-dev libcgal-dev libceres-dev libsuitesparse-dev \
+    libopenblas-dev liblapack-dev \
+    libglew-dev libgl-dev libglx-dev libopengl-dev libglu1-mesa-dev \
     libcurl4-openssl-dev libssl-dev libgl1 libglib2.0-0 \
     && mkdir -p /usr/include/opencv4 /cache/huggingface /cache/torch \
     && rm -rf /var/lib/apt/lists/*
@@ -36,17 +38,22 @@ RUN git clone --depth 1 --branch 4.2.1 https://github.com/colmap/colmap.git /opt
       -DCUDA_ENABLED=ON \
       -DCMAKE_CUDA_ARCHITECTURES="80;86;89;90;120" \
       -DGUI_ENABLED=OFF \
+      -DOPENGL_ENABLED=OFF \
       -DMVS_ENABLED=OFF \
+      -DONNX_ENABLED=OFF \
       -DCMAKE_BUILD_TYPE=Release && \
     ninja -C /opt/colmap/build -j"${MAX_JOBS}" install && \
     rm -rf /opt/colmap/build && \
     colmap --help >/dev/null
 
-# 4. PyTorch 2.9.1 + torchvision 0.24.1 (cu128 — pinned to match gsplat/examples/requirements.txt)
-RUN pip3 install --break-system-packages --upgrade pip setuptools wheel && \
+# 4. PyTorch 2.9.1 + torchvision 0.24.1 (cu128 — pinned to match gsplat/examples/requirements.txt) + build prereqs
+RUN pip3 install --break-system-packages --ignore-installed --upgrade pip setuptools wheel && \
     pip3 install --break-system-packages \
       torch==2.9.1 torchvision==0.24.1 \
-      --index-url https://download.pytorch.org/whl/cu128
+      --index-url https://download.pytorch.org/whl/cu128 && \
+    pip3 install --break-system-packages --ignore-installed \
+      ninja "numpy>=2.0,<3.0" rich pyyaml requests packaging typing-extensions \
+      "hatchling>=1.25" "hatch-vcs>=0.4"
 
 # 5. nerfstudio-project/gsplat (main -> 3DGUT + MCMC + PPISP + fused-ssim + fused-bilagrid)
 # Use --extra-index-url cu128 + --no-build-isolation so PyTorch cu128 is preserved and CUDA extensions compile cleanly.
@@ -65,7 +72,7 @@ RUN git clone --depth 1 https://github.com/nerfstudio-project/gsplat.git /opt/gs
 #    - geffnet (required by hugoycj/DSINE-hub calibrated surface normal estimation)
 #    - yt-dlp[default] (bundles yt-dlp-ejs JS challenge solver for 2026 YouTube + Node 22)
 RUN pip3 install --break-system-packages \
-    "yt-dlp[default]" opencv-python-headless pillow numpy scipy requests plyfile \
+    "yt-dlp[default]" opencv-python-headless pillow pillow_heif numpy scipy requests plyfile \
     "pycolmap>=4.2.0,<5" "hatchling>=1.25" "hatch-vcs>=0.4" \
     "hydra-core>=1.3.2" "iopath>=0.1.10" "moviepy==1.0.3" evo geffnet \
     "transformers>=4.46.0" accelerate timm huggingface_hub \
