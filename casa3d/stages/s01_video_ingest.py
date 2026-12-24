@@ -70,6 +70,28 @@ def build_wikimedia_geosearch_url(zone: ZoneConfig, radius_m: int = 450) -> str:
     return f"https://commons.wikimedia.org/w/api.php?{params}"
 
 
+def build_kartaview_v2_query_url(zone: ZoneConfig, radius_m: int = 500) -> str:
+    """Build keyless KartaView API v2.0 query URL for perspective (PLANE) street-level imagery."""
+    b = zone.bbox_wgs84
+    params = urllib.parse.urlencode(
+        {
+            "lat": f"{zone.origin_wgs84.lat:.6f}",
+            "lng": f"{zone.origin_wgs84.lon:.6f}",
+            "zoomLevel": "16",
+            "radius": str(min(500, max(50, radius_m))),
+            "nwLat": f"{b.north:.6f}",
+            "nwLng": f"{b.west:.6f}",
+            "seLat": f"{b.south:.6f}",
+            "seLng": f"{b.east:.6f}",
+            "projection": "PLANE",
+            "join": "sequence",
+            "orderBy": "id",
+            "orderDirection": "desc",
+        }
+    )
+    return f"https://api.kartaview.org/2.0/photo/?{params}"
+
+
 STILLS_HARVESTER_SCRIPT = '''#!/usr/bin/env python3
 """Harvest high-resolution zero-video-compression stills from Mapillary API v4 & Wikimedia Commons.
 
@@ -179,6 +201,7 @@ def main() -> None:
     p.add_argument("--frames-raw", required=True)
     p.add_argument("--mapillary-url", required=True)
     p.add_argument("--wikimedia-url", required=True)
+    p.add_argument("--kartaview-url", default="")
     p.add_argument("--gps-out", required=True)
     p.add_argument("--gps-enu-out", default="")
     p.add_argument("--origin-lat", type=float, default=33.58658)
@@ -267,6 +290,55 @@ def main() -> None:
         print(f"[Wikimedia] Downloaded {saved_wm} high-res DSLR stills (>=1600px, clamped <={args.max_width}px).")
     except Exception as exc:
         print(f"[Wikimedia] Skipped ({exc})")
+
+    # 3. KartaView API v2.0 (free, keyless open street-level perspective stills, grouped by sequence)
+    if args.kartaview_url:
+        try:
+            kv = fetch_json(args.kartaview_url)
+            items = (kv.get("result") or {}).get("data") or []
+            if isinstance(items, dict):
+                items = [items]
+            saved_kv = 0
+            for idx, item in enumerate(items[: args.max_stills]):
+                if not isinstance(item, dict):
+                    continue
+                proj = str(item.get("projection") or "PLANE").upper()
+                try:
+                    fov = float(item.get("fieldOfView") or 0.0)
+                except (TypeError, ValueError):
+                    fov = 0.0
+                if proj == "SPHERE" or fov >= 180.0:
+                    continue
+                if str(item.get("autoImgProcessingResult") or "").upper() == "BLURRED":
+                    continue
+                img_url = item.get("fileurlProc") or item.get("fileurl") or ""
+                if not img_url:
+                    continue
+                if "[[sizeprefix]]" in img_url:
+                    img_url = img_url.replace("[[sizeprefix]]", "proc")
+                seq_obj = item.get("sequence") if isinstance(item.get("sequence"), dict) else {}
+                seq_raw = seq_obj.get("id") or item.get("sequenceId") or "default"
+                folder_name = f"cam_stills_kartaview_{_safe_slug(seq_raw)}"
+                kv_dir = raw_root / folder_name
+                kv_dir.mkdir(parents=True, exist_ok=True)
+                pid = _safe_slug(item.get("id") or item.get("sequenceIndex") or str(idx), limit=20)
+                fname = f"kv_{pid}.jpg"
+                if not download_and_clamp(img_url, kv_dir / fname, args.max_width):
+                    continue
+                saved_kv += 1
+                lat_v = item.get("lat")
+                lng_v = item.get("lng")
+                if lat_v is not None and lng_v is not None:
+                    record_gps(
+                        f"{folder_name}/{fname}",
+                        float(lat_v),
+                        float(lng_v),
+                        args.origin_alt,
+                    )
+                time.sleep(0.08)
+            print(f"[KartaView] Downloaded {saved_kv} keyless perspective street stills.")
+        except Exception as exc:
+            print(f"[KartaView] Skipped ({exc})")
 
     if gps_wgs_lines:
         Path(args.gps_out).write_text("\\n".join(gps_wgs_lines) + "\\n", encoding="utf-8")
@@ -659,17 +731,27 @@ def _build_harvest_script(
             ]
         )
 
-    if zone.pipeline.enable_mapillary_stills or zone.pipeline.enable_wikimedia_stills:
+    if (
+        zone.pipeline.enable_mapillary_stills
+        or zone.pipeline.enable_wikimedia_stills
+        or zone.pipeline.enable_kartaview_stills
+    ):
         stills_script = workdir / "01_ingest" / "harvest_stills.py"
         gps_out = workdir / "01_ingest" / "gps_priors.txt"
         gps_enu_out = workdir / "01_ingest" / "gps_priors_enu.txt"
+        kv_flag = (
+            f'--kartaview-url "{build_kartaview_v2_query_url(zone)}" '
+            if zone.pipeline.enable_kartaview_stills
+            else ""
+        )
         lines.extend(
             [
-                'echo ">>> [STILLS HD] Recuperation photos haute resolution Mapillary API v4 (is_pano=false) + Wikimedia Commons"',
+                'echo ">>> [STILLS HD] Recuperation photos haute resolution Mapillary API v4 + Wikimedia Commons + KartaView v2"',
                 (
                     f'python3 "{stills_script}" --frames-raw "{frames_dir}" '
                     f'--mapillary-url "{build_mapillary_v4_query_url(zone)}" '
                     f'--wikimedia-url "{build_wikimedia_geosearch_url(zone)}" '
+                    f"{kv_flag}"
                     f'--gps-out "{gps_out}" '
                     f'--gps-enu-out "{gps_enu_out}" '
                     f"--origin-lat {zone.origin_wgs84.lat:.7f} "
@@ -772,6 +854,7 @@ def run_video_ingest(
         "stills_harvester": str(stills_script),
         "mapillary_v4_url": build_mapillary_v4_query_url(zone),
         "wikimedia_geosearch_url": build_wikimedia_geosearch_url(zone),
+        "kartaview_v2_url": build_kartaview_v2_query_url(zone),
         "gps_priors_enu": str(gps_enu_path),
         "frames_scanned": len(scores),
         "frames_kept": kept_count,

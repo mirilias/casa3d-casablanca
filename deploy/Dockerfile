@@ -82,6 +82,19 @@ RUN git clone --depth 1 https://github.com/nv-tlabs/Difix3D.git /opt/Difix3D && 
       diffusers==0.25.1 transformers==4.38.0 huggingface-hub==0.25.1 peft==0.9.0 \
       einops accelerate safetensors pillow numpy tqdm imageio
 
+# 7b. ByteDance SeedVR2 (ICLR 2026) standalone VAE-tiled CLI in isolated /opt/seedvr2_venv
+#     (requires diffusers>=0.33.1 + peft>=0.17.0, isolated from /opt/difix_venv's diffusers==0.25.1).
+RUN git clone --depth 1 https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler.git /opt/SeedVR2 && \
+    python3.12 -m venv /opt/seedvr2_venv && \
+    /opt/seedvr2_venv/bin/pip install --upgrade pip && \
+    /opt/seedvr2_venv/bin/pip install \
+      torch==2.9.1 torchvision==0.24.1 \
+      --index-url https://download.pytorch.org/whl/cu128 && \
+    /opt/seedvr2_venv/bin/pip install \
+      "diffusers>=0.33.1" "peft>=0.17.0" "rotary_embedding_torch>=0.5.3" \
+      "omegaconf>=2.3.0" safetensors einops gguf psutil tqdm numpy \
+      opencv-python-headless pillow matplotlib huggingface_hub
+
 # 8. Niantic SPZ CLI (exact CMake flag -DSPZ_BUILD_TOOLS=ON; system zlib1g-dev + libzstd-dev avoid FetchContent 404)
 RUN git clone --depth 1 https://github.com/nianticlabs/spz.git /opt/spz && \
     cmake -S /opt/spz -B /opt/spz/build -DSPZ_BUILD_TOOLS=ON -DCMAKE_BUILD_TYPE=Release && \
@@ -97,6 +110,8 @@ ENV GSPLAT_EXAMPLES=/opt/gsplat/examples
 ENV GSPLAT_TRAINER=/opt/gsplat/examples/simple_trainer.py
 ENV DIFIX_REPO=/opt/Difix3D
 ENV DIFIX_PYTHON=/opt/difix_venv/bin/python
+ENV SEEDVR2_REPO=/opt/SeedVR2
+ENV SEEDVR2_PYTHON=/opt/seedvr2_venv/bin/python
 
 ENTRYPOINT ["casa3d"]
 CMD ["zones"]

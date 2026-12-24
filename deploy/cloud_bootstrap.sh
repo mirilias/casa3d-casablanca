@@ -126,6 +126,22 @@ if [ ! -x "/opt/difix_venv/bin/python" ]; then
     einops accelerate safetensors pillow numpy tqdm imageio
 fi
 
+# 6b. Isolated /opt/seedvr2_venv for ByteDance SeedVR2 (ICLR 2026) standalone VAE-tiled CLI
+if [ ! -d "/opt/SeedVR2" ]; then
+  $SUDO git clone --depth 1 https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler.git /opt/SeedVR2
+  $SUDO chown -R "$(id -u):$(id -g)" /opt/SeedVR2
+fi
+if [ ! -x "/opt/seedvr2_venv/bin/python" ]; then
+  $SUDO python3 -m venv /opt/seedvr2_venv
+  $SUDO chown -R "$(id -u):$(id -g)" /opt/seedvr2_venv
+  /opt/seedvr2_venv/bin/pip install -U pip
+  /opt/seedvr2_venv/bin/pip install torch==2.9.1 torchvision==0.24.1 --index-url https://download.pytorch.org/whl/cu128
+  /opt/seedvr2_venv/bin/pip install \
+    "diffusers>=0.33.1" "peft>=0.17.0" "rotary_embedding_torch>=0.5.3" \
+    "omegaconf>=2.3.0" safetensors einops gguf psutil tqdm numpy \
+    opencv-python-headless pillow matplotlib huggingface_hub
+fi
+
 # 7. Niantic SPZ CLI (exact CMake flag -DSPZ_BUILD_TOOLS=ON, no silent || true)
 if ! command -v ply_to_spz >/dev/null 2>&1; then
   $SUDO rm -rf /opt/spz
@@ -143,6 +159,8 @@ export GSPLAT_EXAMPLES=/opt/gsplat/examples
 export GSPLAT_TRAINER=/opt/gsplat/examples/simple_trainer.py
 export DIFIX_REPO=/opt/Difix3D
 export DIFIX_PYTHON=/opt/difix_venv/bin/python
+export SEEDVR2_REPO=/opt/SeedVR2
+export SEEDVR2_PYTHON=/opt/seedvr2_venv/bin/python
 
 # Auto-detect matching estimator GPU profile from live hardware
 DETECTED_GPU="rtx4090"
@@ -161,6 +179,7 @@ fi
 echo ">>> Estimation des ressources GPU pour $ZONE (profil detecte: $DETECTED_GPU) :"
 casa3d estimate --zone "$ZONE" --gpu "$DETECTED_GPU"
 
-echo ">>> Lancement complet en mode LIVE (Etapes 0 -> 6) :"
-echo "    export GSPLAT_EXAMPLES=/opt/gsplat/examples DIFIX_REPO=/opt/Difix3D DIFIX_PYTHON=/opt/difix_venv/bin/python HF_HOME=$HF_HOME"
-echo "    casa3d run --zone $ZONE --live"
+echo ">>> Lancement complet en mode LIVE (Etapes 0 -> 3.5 SeedVR2 -> 6) :"
+echo "    export GSPLAT_EXAMPLES=/opt/gsplat/examples DIFIX_REPO=/opt/Difix3D DIFIX_PYTHON=/opt/difix_venv/bin/python SEEDVR2_REPO=/opt/SeedVR2 SEEDVR2_PYTHON=/opt/seedvr2_venv/bin/python HF_HOME=$HF_HOME"
+echo "    casa3d run --zone $ZONE --live                  # ULTRA (4K / 6.5M splats / SeedVR2-3B)"
+echo "    casa3d run --zone $ZONE --quality max --live    # ONLINE-MAX (4K / 10M splats / 60k steps / SeedVR2-7B / 4x Fixer — 80-96GB GPU)"

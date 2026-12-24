@@ -46,8 +46,13 @@ def _corridor_frame_enu(zone: ZoneConfig) -> tuple[tuple[float, float, float], t
     return ((mid_xy[0], mid_xy[1], mean_z), axis, half_len)
 
 
-def generate_novel_refinement_cameras(zone: ZoneConfig, num_views: int = 48) -> list[dict[str, Any]]:
-    """Synthesize perturbed sidewalk, oblique mid-height, and aerial-bridge views along the true corridor axis."""
+def generate_novel_refinement_cameras(
+    zone: ZoneConfig,
+    num_views: int = 48,
+    *,
+    enable_360_sweeps: bool = True,
+) -> list[dict[str, Any]]:
+    """Synthesize perturbed sidewalk, oblique mid-height, aerial-bridge, and full 360° hero yaw-sweep views."""
     views: list[dict[str, Any]] = []
     mid_enu, axis, half_len = _corridor_frame_enu(zone)
     perp = (-axis[1], axis[0])
@@ -89,6 +94,42 @@ def generate_novel_refinement_cameras(zone: ZoneConfig, num_views: int = 48) -> 
                 }
             )
             idx += 1
+
+    # Full 360-degree omnidirectional yaw sweeps (8 x 45 deg @ 62 deg FOV => 17 deg overlap)
+    # Distills crisp back-views and lateral street facades so free 360° look-around has zero smeared sectors.
+    if enable_360_sweeps:
+        sweep_anchors = [
+            ("origin_eye", 0.0, 0.0, 2.2, 8.0),
+            ("origin_mid", 0.0, 0.0, 16.0, 22.0),
+            ("corridor_mid_eye", mid_enu[0], mid_enu[1], 2.2, 7.5),
+            (
+                "corridor_far_eye",
+                mid_enu[0] + axis[0] * half_len * 0.60,
+                mid_enu[1] + axis[1] * half_len * 0.60,
+                2.2,
+                7.5,
+            ),
+        ]
+        look_dist = 35.0
+        for anchor_label, ax, ay, az, look_z in sweep_anchors:
+            for h_idx in range(8):
+                yaw_deg = h_idx * 45.0
+                yaw_rad = math.radians(yaw_deg)
+                lx = ax + look_dist * math.cos(yaw_rad)
+                ly = ay + look_dist * math.sin(yaw_rad)
+                views.append(
+                    {
+                        "view_id": f"difix_{idx:04d}",
+                        "ring": "pano_360_sweep",
+                        "anchor": anchor_label,
+                        "yaw_deg": yaw_deg,
+                        "position_enu_m": [round(ax, 2), round(ay, 2), round(az, 2)],
+                        "look_at_enu_m": [round(lx, 2), round(ly, 2), round(look_z, 2)],
+                        "up_enu": [0.0, 0.0, 1.0],
+                        "fov_deg": 62.0,
+                    }
+                )
+                idx += 1
     return views
 
 
@@ -417,10 +458,28 @@ def cmd_distill(args: argparse.Namespace) -> None:
     novel_lambda = float(args.novel_data_lambda)
     novel_prob = float(args.novel_sample_prob)
     sky_alpha_lambda = float(args.sky_alpha_lambda)
+    edge_lambda = float(args.edge_loss_lambda)
+
+    kx = torch.tensor([[-1.0, 0.0, 1.0], [-2.0, 0.0, 2.0], [-1.0, 0.0, 1.0]], device=device, dtype=torch.float32) / 8.0
+    ky = kx.t()
+    sobel_x = kx.view(1, 1, 3, 3).repeat(3, 1, 1, 1)
+    sobel_y = ky.view(1, 1, 3, 3).repeat(3, 1, 1, 1)
+
+    def _sobel_l1(pred_bhwc: torch.Tensor, gt_bhwc: torch.Tensor, m: torch.Tensor | None) -> torch.Tensor:
+        p = pred_bhwc.permute(0, 3, 1, 2)
+        g = gt_bhwc.permute(0, 3, 1, 2)
+        if m is not None:
+            mf = m.unsqueeze(1).to(p.dtype)
+            p = p * mf
+            g = g * mf
+        return 0.5 * (
+            F.l1_loss(F.conv2d(p, sobel_x, padding=1, groups=3), F.conv2d(g, sobel_x, padding=1, groups=3))
+            + F.l1_loss(F.conv2d(p, sobel_y, padding=1, groups=3), F.conv2d(g, sobel_y, padding=1, groups=3))
+        )
 
     print(
         f"[Difix3D+ distill] Pass {args.pass_idx}: {steps} steps on {len(params['means'])} splats "
-        f"({len(trainset)} real + {len(novel_items)} Difix views, lambda={novel_lambda})"
+        f"({len(trainset)} real + {len(novel_items)} Difix/Fixer views, lambda={novel_lambda}, edge={edge_lambda})"
     )
 
     for step in range(steps):
@@ -428,6 +487,9 @@ def cmd_distill(args: argparse.Namespace) -> None:
         if use_novel:
             item = random.choice(novel_items)
             pil_img = Image.open(item["cleaned_path"]).convert("RGB")
+            exp_w, exp_h = int(item["width"]), int(item["height"])
+            if pil_img.size != (exp_w, exp_h):
+                pil_img = pil_img.resize((exp_w, exp_h), Image.Resampling.LANCZOS)
             pixels = torch.from_numpy(np.asarray(pil_img, dtype=np.float32) / 255.0).to(device)[None]
             c2w = torch.tensor(item["camtoworld_norm_4x4"], dtype=torch.float32, device=device)[None]
             K = torch.tensor(item["K_3x3"], dtype=torch.float32, device=device)[None]
@@ -475,6 +537,8 @@ def cmd_distill(args: argparse.Namespace) -> None:
             ssim = ssim_loss(renders.permute(0, 3, 1, 2), pixels.permute(0, 3, 1, 2))
 
         loss = 0.8 * l1 + 0.2 * ssim
+        if edge_lambda > 0.0:
+            loss = loss + edge_lambda * _sobel_l1(renders, pixels, mask)
         if use_novel:
             loss = loss * novel_lambda
         elif sky_mask is not None and sky_alpha_lambda > 0.0 and sky_mask.any():
@@ -586,6 +650,7 @@ def main() -> None:
     p_dst.add_argument("--novel-data-lambda", type=float, default=0.3)
     p_dst.add_argument("--novel-sample-prob", type=float, default=0.30)
     p_dst.add_argument("--sky-alpha-lambda", type=float, default=0.05)
+    p_dst.add_argument("--edge-loss-lambda", type=float, default=0.025)
     p_dst.add_argument("--ckpt-out", required=True)
     p_dst.add_argument("--ply-out", required=True)
 
@@ -619,9 +684,10 @@ if __name__ == "__main__":
 DIFIX_LOOP_SCRIPT = '''#!/usr/bin/env bash
 set -euo pipefail
 
-# Casa3D Stage 5 — Real NVIDIA Difix3D+ Progressive Render -> Clean -> 3D Distillation -> ENU Export
-# Uses isolated /opt/difix_venv for DifixPipeline (diffusers==0.25.1) so Grounded-SAM2/transformers>=4.42
-# never clash and Difix VRAM is completely released before 3D distillation.
+# Casa3D Stage 5 (v1.1.0 ONLINE-MAX) — Dual Generative 360° + Corridor Polish:
+#   - Passes 1..N-1: NVIDIA Difix3D+ (nvidia/difix_ref) anchored on nearest SeedVR2-restored real reference frames.
+#   - Final Pass N (when ENABLE_COSMOS_FIXER=1 & Docker image + pretrained_fixer.pkl exist):
+#     NVIDIA Fixer V2 (Cosmos Predict2 WFM trained on 3DGUT), with seamless fallback to nvidia/difix_ref.
 
 SPLATS_DIR="{splats_dir}"
 REFINE_DIR="{refine_dir}"
@@ -635,6 +701,10 @@ FINAL_ENU_PLY="{final_enu_ply}"
 PASSES={passes}
 DIFIX_MODEL="{difix_model}"
 DIFIX_REPO="${{DIFIX_REPO:-/opt/Difix3D}}"
+ENABLE_COSMOS_FIXER="${{ENABLE_COSMOS_FIXER:-{enable_cosmos_fixer}}}"
+FIXER_DOCKER_IMAGE="${{FIXER_DOCKER_IMAGE:-fixer-cosmos-env}}"
+FIXER_MODEL_DIR="${{FIXER_MODEL_DIR:-/opt/Fixer/models}}"
+FIXER_TIMESTEP="${{FIXER_TIMESTEP:-250}}"
 GSPLAT_EXAMPLES="${{GSPLAT_EXAMPLES:-/opt/gsplat/examples}}"
 PATCHED_DIR="$SPLATS_DIR/trainer_casa3d"
 DIFIX_PYTHON="${{DIFIX_PYTHON:-/opt/difix_venv/bin/python}}"
@@ -650,7 +720,7 @@ FINAL_NORM_PLY=""
 FINAL_CKPT=""
 
 for pass in $(seq 1 "$PASSES"); do
-  echo ">>> [Difix3D+] Progressive pass $pass / $PASSES"
+  echo ">>> [Stage 5] Progressive 360° + Corridor pass $pass / $PASSES"
   PAIRS_JSON="$REFINE_DIR/pairs_pass_${{pass}}.json"
   RENDER_DIR="$REFINE_DIR/novel_renders/pass_${{pass}}"
   CLEAN_DIR="$REFINE_DIR/difix_cleaned/pass_${{pass}}"
@@ -662,7 +732,7 @@ for pass in $(seq 1 "$PASSES"); do
     CKPT_ARGS=(--ckpt "$CUR_CKPT")
   fi
 
-  # 1) Render perturbed corridor views from S4/pass checkpoint + nearest real reference view match
+  # 1) Render perturbed corridor + 360° hero yaw-sweep views + nearest real/SeedVR2 reference view match
   python3 "$WORKER" render \\
     --latest-splat-json "$LATEST_JSON" \\
     "${{CKPT_ARGS[@]}}" \\
@@ -676,13 +746,37 @@ for pass in $(seq 1 "$PASSES"); do
     --width 1024 \\
     --height 576
 
-  # 2) Single-step diffusion cleaning via DifixPipeline ("nvidia/difix_ref", strict prompt "remove degradation")
-  "$DIFIX_PYTHON" "$WORKER" clean \\
-    --difix-repo "$DIFIX_REPO" \\
-    --model-id "$DIFIX_MODEL" \\
-    --pairs-json "$PAIRS_JSON"
+  # 2) Single-step diffusion cleaning: NVIDIA Fixer (Cosmos V2) on final pass if available, else DifixPipeline (difix_ref)
+  USE_COSMOS=0
+  if [ "$ENABLE_COSMOS_FIXER" = "1" ] && [ "$pass" -eq "$PASSES" ]; then
+    if command -v docker >/dev/null 2>&1 && docker image inspect "$FIXER_DOCKER_IMAGE" >/dev/null 2>&1 && [ -f "$FIXER_MODEL_DIR/pretrained/pretrained_fixer.pkl" ]; then
+      USE_COSMOS=1
+    else
+      echo ">>> [Stage 5] NVIDIA Fixer (Cosmos V2) image/weights absents -> fallback propre sur $DIFIX_MODEL"
+    fi
+  fi
 
-  # 3) 3D Distillation (+5000 steps mixing 70% real masked views + 30% cleaned Difix views @ lambda=0.3)
+  if [ "$USE_COSMOS" = "1" ]; then
+    echo ">>> [Stage 5] Final Pass $pass/$PASSES: NVIDIA Fixer (Cosmos Predict2 V2, timestep=$FIXER_TIMESTEP)"
+    docker run --rm --gpus=all --ipc=host \\
+      -v "$RENDER_DIR:/work/in:ro" \\
+      -v "$CLEAN_DIR:/work/out" \\
+      -v "$FIXER_MODEL_DIR:/work/models:ro" \\
+      "$FIXER_DOCKER_IMAGE" \\
+      python /work/src/inference_pretrained_model.py \\
+        --model /work/models/pretrained/pretrained_fixer.pkl \\
+        --input /work/in \\
+        --output /work/out \\
+        --timestep "$FIXER_TIMESTEP" \\
+        --resolution 1024
+  else
+    "$DIFIX_PYTHON" "$WORKER" clean \\
+      --difix-repo "$DIFIX_REPO" \\
+      --model-id "$DIFIX_MODEL" \\
+      --pairs-json "$PAIRS_JSON"
+  fi
+
+  # 3) 3D Distillation (+5000 steps mixing 70% real masked views + 30% cleaned 360°/corridor views + Sobel edge lock)
   DISTILL_IN_ARGS=()
   if [ -n "$CUR_CKPT" ]; then
     DISTILL_IN_ARGS=(--ckpt-in "$CUR_CKPT")
@@ -697,6 +791,7 @@ for pass in $(seq 1 "$PASSES"); do
     --novel-data-lambda 0.3 \\
     --novel-sample-prob 0.30 \\
     --sky-alpha-lambda 0.05 \\
+    --edge-loss-lambda 0.025 \\
     --ckpt-out "$NEXT_CKPT" \\
     --ply-out "$NEXT_PLY"
 
@@ -716,13 +811,6 @@ python3 "$WORKER" export-enu \\
   --passes "$PASSES" \\
   --model-id "$DIFIX_MODEL" \\
   --refined-manifest "$REFINED_MANIFEST"
-
-# Optional Alternative: NVIDIA Fixer (nv-tlabs/Fixer, Cosmos-Predict2 0.6B, Apache-2.0, unconditioned nocond).
-# Requires nvcr.io/nvidia/cosmos/cosmos-predict2-container:1.2 + hf download nvidia/Fixer --local-dir models:
-#   docker run --gpus=all --ipc=host -v "$REFINE_DIR:/work/data" fixer-cosmos-env \\
-#     python /work/src/inference_pretrained_model.py \\
-#       --model /work/models/pretrained/pretrained_fixer.pkl \\
-#       --input /work/data/novel_renders/pass_1 --output /work/data/difix_cleaned/pass_1 --timestep 250
 '''
 
 
@@ -732,15 +820,30 @@ def run_difix_refine(
     *,
     dry_run: bool = True,
 ) -> dict[str, Any]:
-    """Generate corridor-aligned novel trajectories, real Difix3D+ worker, loop script, and Stage 6 manifest."""
+    """Generate corridor + 360° hero yaw-sweep trajectories, Difix3D+/Cosmos Fixer worker, and Stage 6 manifest."""
     refine_dir = workdir / "05_difix_refine"
     refine_dir.mkdir(parents=True, exist_ok=True)
     splats_dir = workdir / "04_splats"
 
-    novel_views = generate_novel_refinement_cameras(zone, num_views=zone.pipeline.difix_novel_views)
+    novel_views = generate_novel_refinement_cameras(
+        zone,
+        num_views=zone.pipeline.difix_novel_views,
+        enable_360_sweeps=zone.pipeline.enable_360_difix_sweeps,
+    )
+    pano_360_count = sum(1 for v in novel_views if v.get("ring") == "pano_360_sweep")
     traj_path = refine_dir / "novel_trajectories.json"
     traj_path.write_text(
-        json.dumps({"zone_id": zone.zone_id, "coordinate_frame": "enu_z_up", "views": novel_views}, indent=2, ensure_ascii=False),
+        json.dumps(
+            {
+                "zone_id": zone.zone_id,
+                "coordinate_frame": "enu_z_up",
+                "enable_360_sweeps": bool(zone.pipeline.enable_360_difix_sweeps),
+                "pano_360_views": pano_360_count,
+                "views": novel_views,
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
         encoding="utf-8",
     )
 
@@ -768,6 +871,7 @@ def run_difix_refine(
             final_enu_ply=final_enu_ply,
             passes=zone.pipeline.difix_passes,
             difix_model=zone.pipeline.difix_model,
+            enable_cosmos_fixer=1 if zone.pipeline.enable_cosmos_fixer_final_pass else 0,
         ),
         encoding="utf-8",
     )
@@ -785,6 +889,8 @@ def run_difix_refine(
                 "passes_planned": zone.pipeline.difix_passes,
                 "passes_completed": 0,
                 "difix_model": zone.pipeline.difix_model,
+                "cosmos_fixer_final_pass": bool(zone.pipeline.enable_cosmos_fixer_final_pass),
+                "pano_360_views": pano_360_count,
                 "prompt": "remove degradation",
             },
             indent=2,
@@ -804,10 +910,14 @@ def run_difix_refine(
         "executed": executed,
         "model": zone.pipeline.difix_model,
         "prompt": "remove degradation",
+        "cosmos_fixer_final_pass_enabled": bool(zone.pipeline.enable_cosmos_fixer_final_pass),
         "alternative_model": "nv-tlabs/Fixer (Cosmos-Predict2 0.6B, cosmos-predict2-container:1.2, --timestep 250, unconditioned)",
         "passes": zone.pipeline.difix_passes,
         "distill_steps_per_pass": 5000,
         "novel_data_lambda": 0.3,
+        "edge_loss_lambda": 0.025,
+        "enable_360_sweeps": bool(zone.pipeline.enable_360_difix_sweeps),
+        "pano_360_views": pano_360_count,
         "novel_views_planned": len(novel_views),
         "trajectories_file": str(traj_path),
         "worker_script": str(worker_path),

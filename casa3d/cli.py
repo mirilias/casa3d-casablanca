@@ -17,6 +17,7 @@ from casa3d.stages import (
     run_export_tiles,
     run_osm_prior,
     run_pose_align,
+    run_seedvr2_restore,
     run_train_3dgut,
     run_video_ingest,
 )
@@ -29,7 +30,7 @@ def _default_workdir(zone_id: str) -> Path:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="casa3d",
-        description="Casa3D v1.0.0 HYPER-REAL — Pipeline 2026 de reconstruction 3D Gaussian Splatting de Casablanca (Maarif & Anfa)",
+        description="Casa3D v1.1.0 ONLINE-MAX — Pipeline 2026 de reconstruction 3D 360° hyper-realiste de Casablanca (Maarif & Anfa)",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -42,15 +43,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_est.add_argument("--gpu", choices=sorted(GPU_PROFILES.keys()), default="gcp_g4")
     p_est.add_argument(
         "--quality",
-        choices=["standard", "ultra"],
+        choices=["standard", "ultra", "max"],
         default=None,
-        help="Forcer le profil de qualite (standard=1080p/3.5M splats | ultra=4K natif/6.5M splats/45k steps/3x Difix3D+)",
+        help="Profil de qualite (standard=1080p/3.5M | ultra=4K/6.5M/45k/SeedVR2-3B | max=4K/10M/60k/SeedVR2-7B/4x Difix+Fixer)",
     )
     p_est.add_argument(
         "--difix-passes",
         type=int,
         default=None,
-        help="Nombre de passes Difix3D+ (defaut: profil de la zone)",
+        help="Nombre de passes Difix3D+/Fixer (defaut: profil de la zone)",
     )
     p_est.add_argument("--field-360", action="store_true", help="Inclure une capture terrain 360 complementaire")
 
@@ -59,7 +60,12 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--workdir", type=Path, default=None, help="Dossier de sortie (defaut: runs/<zone_id>)")
         sp.add_argument("--live", action="store_true", help="Executer reellement les binaires GPU/yt-dlp (sinon mode dry-run / generation scripts)")
         sp.add_argument("--offline", action="store_true", help="Ne pas contacter l'API Overpass OSM (utiliser les reperes integres)")
-        sp.add_argument("--quality", choices=["standard", "ultra"], default=None, help="Forcer le profil de qualite (standard=1080p/3.5M splats | ultra=4K natif/6.5M splats/3x Difix3D+)")
+        sp.add_argument(
+            "--quality",
+            choices=["standard", "ultra", "max"],
+            default=None,
+            help="Profil de qualite (standard=1080p/3.5M | ultra=4K/6.5M/45k | max=4K/10M/60k/SeedVR2-7B/4x Fixer)",
+        )
         sp.add_argument("--cookies", type=Path, default=None, help="Fichier cookies.txt pour yt-dlp sur VM Cloud")
 
     def _add_trainer_arg(sp: argparse.ArgumentParser) -> None:
@@ -70,19 +76,20 @@ def build_parser() -> argparse.ArgumentParser:
             help="Forcer le backend d'entrainement 3DGS (gsplat | 3dgrut | 3dgrt)",
         )
 
-    p_run = sub.add_parser("run", help="Executer tout le pipeline (Etapes 0 -> 6)")
+    p_run = sub.add_parser("run", help="Executer tout le pipeline (Etapes 0 -> 6 incluant 3.5 SeedVR2)")
     _add_common(p_run)
     _add_trainer_arg(p_run)
     p_run.add_argument("--gcp", type=Path, default=None, help="Fichier JSON de points de controle Sim(3) (optionnel)")
 
     for name, desc in [
         ("osm", "Etape 0: Empreintes OSM 3D + maillage OBJ metrique + ancre Cesium"),
-        ("ingest", "Etape 1: Telechargement 4K SDR/HDR-safe YouTube + photos HD Mapillary/Wikimedia + filtrage nettete"),
+        ("ingest", "Etape 1: Telechargement 4K SDR/HDR-safe YouTube + photos HD Mapillary/Wikimedia/KartaView"),
         ("mask", "Etape 2: Masquage dynamique IA (Grounded-SAM 2 + SegFormer ciel 0px)"),
         ("poses", "Etape 3: Poses multi-videos (hloc ALIKED+LightGlue+RoMa v2 + COLMAP 4.2 global_mapper) + Sim(3)"),
-        ("train", "Etape 4: Entrainement gsplat 3DGUT / 3DGRUT + MCMC + PPISP + DA3 Depth"),
-        ("refine", "Etape 5: Raffinage generatif NVIDIA Difix3D+ (nvidia/difix_ref) / Fixer"),
-        ("export", "Etape 6: Export ENU->RUB, SPZ v4, Spark 2.4 RAD LoD, OGC 3D Tiles 1.1, UE 5.8 et Viewer"),
+        ("restore", "Etape 3.5: Restauration video temporelle post-SfM SeedVR2 (ICLR 2026) avec mix conservateur"),
+        ("train", "Etape 4: Entrainement gsplat 3DGUT / 3DGRUT + Solar Core + LPIPS/Edge Finisher + PPISP + DA3"),
+        ("refine", "Etape 5: Raffinage generatif 360° NVIDIA Difix3D+ (difix_ref) + NVIDIA Fixer (Cosmos V2)"),
+        ("export", "Etape 6: Export ENU->RUB, SPZ v4, Spark 2.4 RAD LoD, OGC 3D Tiles 1.1, UE 5.8 et Viewer 360°"),
     ]:
         sp = sub.add_parser(name, help=desc)
         _add_common(sp)
@@ -95,7 +102,23 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _apply_quality_override(zone: ZoneConfig, quality: str | None) -> None:
-    if quality == "ultra":
+    if quality == "max":
+        zone.pipeline.quality_profile = "max"
+        zone.pipeline.max_image_width_px = 3840
+        zone.pipeline.target_max_frames = max(zone.pipeline.target_max_frames, 3600)
+        zone.pipeline.gsplat_max_splats = max(zone.pipeline.gsplat_max_splats, 10_000_000)
+        zone.pipeline.gsplat_steps = max(zone.pipeline.gsplat_steps, 60_000)
+        zone.pipeline.difix_passes = max(zone.pipeline.difix_passes, 4)
+        zone.pipeline.difix_novel_views = max(zone.pipeline.difix_novel_views, 128)
+        zone.pipeline.enable_seedvr2_restore = True
+        zone.pipeline.seedvr2_model = "seedvr2_ema_7b_fp16.safetensors"
+        zone.pipeline.enable_solar_photometric_core = True
+        zone.pipeline.enable_lpips_edge_finisher = True
+        zone.pipeline.lpips_loss_lambda = max(zone.pipeline.lpips_loss_lambda, 0.06)
+        zone.pipeline.edge_loss_lambda = max(zone.pipeline.edge_loss_lambda, 0.04)
+        zone.pipeline.enable_360_difix_sweeps = True
+        zone.pipeline.enable_cosmos_fixer_final_pass = True
+    elif quality == "ultra":
         zone.pipeline.quality_profile = "ultra"
         zone.pipeline.max_image_width_px = 3840
         zone.pipeline.target_max_frames = max(zone.pipeline.target_max_frames, 3000)
@@ -103,6 +126,10 @@ def _apply_quality_override(zone: ZoneConfig, quality: str | None) -> None:
         zone.pipeline.gsplat_steps = max(zone.pipeline.gsplat_steps, 45_000)
         zone.pipeline.difix_passes = max(zone.pipeline.difix_passes, 3)
         zone.pipeline.difix_novel_views = max(zone.pipeline.difix_novel_views, 96)
+        zone.pipeline.enable_seedvr2_restore = True
+        zone.pipeline.enable_solar_photometric_core = True
+        zone.pipeline.enable_lpips_edge_finisher = True
+        zone.pipeline.enable_360_difix_sweeps = True
     elif quality == "standard":
         zone.pipeline.quality_profile = "standard"
         zone.pipeline.max_image_width_px = 1920
@@ -111,6 +138,8 @@ def _apply_quality_override(zone: ZoneConfig, quality: str | None) -> None:
         zone.pipeline.gsplat_steps = min(zone.pipeline.gsplat_steps, 30_000)
         zone.pipeline.difix_passes = min(zone.pipeline.difix_passes, 2)
         zone.pipeline.difix_novel_views = min(zone.pipeline.difix_novel_views, 48)
+        zone.pipeline.enable_seedvr2_restore = False
+        zone.pipeline.enable_cosmos_fixer_final_pass = False
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -164,6 +193,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         res = run_dynamic_mask(zone, workdir, dry_run=dry_run)
     elif args.command == "poses":
         res = run_pose_align(zone, workdir, dry_run=dry_run, control_points_path=args.gcp)
+    elif args.command == "restore":
+        res = run_seedvr2_restore(zone, workdir, dry_run=dry_run)
     elif args.command == "train":
         res = run_train_3dgut(zone, workdir, dry_run=dry_run)
     elif args.command == "refine":
@@ -182,6 +213,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 run_video_ingest(zone, workdir, dry_run=dry_run, cookies_file=args.cookies),
                 run_dynamic_mask(zone, workdir, dry_run=dry_run),
                 run_pose_align(zone, workdir, dry_run=dry_run, control_points_path=args.gcp),
+                run_seedvr2_restore(zone, workdir, dry_run=dry_run),
                 run_train_3dgut(zone, workdir, dry_run=dry_run),
                 run_difix_refine(zone, workdir, dry_run=dry_run),
                 run_export_tiles(zone, workdir, dry_run=dry_run),

@@ -83,8 +83,10 @@
       "resolution": "4K UHD",
       "segments": ["00:00:15-00:12:00"],
       "fps_extract": 2.5,
-      "weight": 1.25,
-      "notes": "SOURCE HERO #1 (Oct 2026) : dediee exactement au Twin Center et au Boulevard Al Massira Al Khadra."
+      "weight": 1.35,
+      "photometric_role": "hero_core",
+      "rgb_loss_weight": 1.5,
+      "notes": "NOYAU SOLAIRE HERO #1 (Oct 2026) : dediee exactement au Twin Center et au Boulevard Al Massira Al Khadra."
     },
     {
       "id": "yt_massira_renovated_may2026",
@@ -95,8 +97,10 @@
       "resolution": "4K UHD",
       "segments": ["00:00:15-00:12:00"],
       "fps_extract": 2.5,
-      "weight": 1.25,
-      "notes": "SOURCE HERO #2 (Mai 2026) : parcourt tout Massira Al Khadra renove jusqu'au rond-point des Sports."
+      "weight": 1.2,
+      "photometric_role": "support",
+      "rgb_loss_weight": 0.45,
+      "notes": "Support geometrique & profondeur DA3 (Mai 2026) : parcourt tout Massira Al Khadra renove jusqu'au rond-point des Sports."
     },
     {
       "id": "yt_maarif_walk_1001_a",
@@ -107,8 +111,10 @@
       "resolution": "4K60 HDR",
       "segments": ["00:01:00-00:09:00"],
       "fps_extract": 2.0,
-      "weight": 1.1,
-      "notes": "4K 60fps HDR tres stable sur les trottoirs Twin Center -> Massira. Pique exceptionnel sur les vitrines."
+      "weight": 1.25,
+      "photometric_role": "hero_core",
+      "rgb_loss_weight": 1.45,
+      "notes": "NOYAU SOLAIRE HERO #2 : 4K 60fps HDR tres stable sur les trottoirs Twin Center -> Massira. Pique exceptionnel sur les vitrines."
     },
     {
       "id": "yt_maarif_walk_1001_b",
@@ -119,8 +125,10 @@
       "resolution": "4K60 HDR",
       "segments": ["00:00:30-00:08:30"],
       "fps_extract": 2.0,
-      "weight": 1.1,
-      "notes": "Couverture complementaire des deux cotes du boulevard pour fermer les angles morts."
+      "weight": 1.25,
+      "photometric_role": "hero_core",
+      "rgb_loss_weight": 1.45,
+      "notes": "NOYAU SOLAIRE HERO #3 : meme session 4K60 couvrant les deux cotes du boulevard pour fermer les angles morts sans conflit d'ombres."
     },
     {
       "id": "yt_maarif_shopping_nov2026",
@@ -131,8 +139,10 @@
       "resolution": "4K UHD",
       "segments": ["00:00:30-00:10:00"],
       "fps_extract": 2.0,
-      "weight": 1.05,
-      "notes": "Marche 4K tres recente (nov 2026) au coeur des rues commercantes du Maarif."
+      "weight": 1.15,
+      "photometric_role": "hero_core",
+      "rgb_loss_weight": 1.35,
+      "notes": "NOYAU SOLAIRE HERO #4 (Nov 2026) : meme saison automne 2026 au coeur des rues commercantes du Maarif."
     },
     {
       "id": "yt_maarif_vol11_oct2026",
@@ -143,8 +153,10 @@
       "resolution": "4K UHD",
       "segments": ["00:00:30-00:10:00"],
       "fps_extract": 2.0,
-      "weight": 1.05,
-      "notes": "Capture octobre 2026 dediee a Maarif — meme periode saisonniere que m_31-da50o8."
+      "weight": 1.15,
+      "photometric_role": "hero_core",
+      "rgb_loss_weight": 1.4,
+      "notes": "NOYAU SOLAIRE HERO #5 (Oct 2026) : meme periode saisonniere que m_31-da50o8 pour verrouiller des ombres franches."
     },
     {
       "id": "yt_city_to_maarif_jul2026",
@@ -156,7 +168,9 @@
       "segments": ["00:28:13-00:38:00"],
       "fps_extract": 2.0,
       "weight": 1.0,
-      "notes": "Chapitre officiel '28:13 -> Maarif' avec entree directe vers Twin Center / Zerktouni."
+      "photometric_role": "support",
+      "rgb_loss_weight": 0.35,
+      "notes": "Support geometrique (Juil 2026, soleil d'ete) : entree directe vers Twin Center / Zerktouni, poids RGB reduit pour eviter doubles ombres."
     },
     {
       "id": "yt_tawada_maarif_2025",
@@ -168,7 +182,9 @@
       "segments": ["00:02:00-00:10:00"],
       "fps_extract": 1.5,
       "weight": 0.9,
-      "notes": "Vues pietonnes fin 2025 autour du Twin Center et de Zerktouni."
+      "photometric_role": "support",
+      "rgb_loss_weight": 0.35,
+      "notes": "Support geometrique & disocclusion fin 2025 autour du Twin Center et de Zerktouni."
     },
     {
       "id": "yt_zerktouni_walk_2026",
@@ -180,7 +196,9 @@
       "segments": ["00:00:15-00:05:30"],
       "fps_extract": 2.0,
       "weight": 0.95,
-      "notes": "Capture decembre 2026 reliant le carrefour Zerktouni vers le nord."
+      "photometric_role": "support",
+      "rgb_loss_weight": 0.4,
+      "notes": "Support geometrique decembre 2026 reliant le carrefour Zerktouni vers le nord."
     },
     {
       "id": "yt_massira_drive_2025",
@@ -192,7 +210,9 @@
       "segments": ["00:00:30-00:08:00"],
       "fps_extract": 1.5,
       "weight": 0.8,
-      "notes": "Parcours voiture 4K sur l'axe central de Bd Al Massira Al Khadra (bonne parallaxe chaussee + etages moyens)."
+      "photometric_role": "support",
+      "rgb_loss_weight": 0.35,
+      "notes": "Support geometrique axial voiture sur Bd Al Massira Al Khadra (excellente parallaxe chaussee + etages moyens)."
     },
     {
       "id": "yt_tawada_drive_twin_2026",
@@ -204,7 +224,9 @@
       "segments": ["00:02:00-00:09:00"],
       "fps_extract": 1.5,
       "weight": 0.75,
-      "notes": "Vues axiales recentes sur Zerktouni et le carrefour Twin Center."
+      "photometric_role": "support",
+      "rgb_loss_weight": 0.35,
+      "notes": "Support geometrique axial sur Zerktouni et le carrefour Twin Center."
     },
     {
       "id": "yt_anfa_drive_2026",
@@ -216,7 +238,9 @@
       "segments": ["00:04:00-00:09:00"],
       "fps_extract": 1.5,
       "weight": 0.75,
-      "notes": "Relie l'amorce Bd d'Anfa / Zerktouni. Masque pare-brise + 3DGUT actives."
+      "photometric_role": "support",
+      "rgb_loss_weight": 0.35,
+      "notes": "Support geometrique reliant l'amorce Bd d'Anfa / Zerktouni (3DGUT + masque capot actifs)."
     },
     {
       "id": "yt_twin_to_cfc_2026",
@@ -228,6 +252,8 @@
       "segments": ["00:00:00-00:04:30"],
       "fps_extract": 2.0,
       "weight": 0.95,
+      "photometric_role": "support",
+      "rgb_loss_weight": 0.45,
       "notes": "Camera libre sans pare-brise au depart du Twin Center (decembre 2026)."
     },
     {
@@ -240,7 +266,9 @@
       "segments": ["00:00:30-00:04:30"],
       "fps_extract": 2.0,
       "weight": 1.35,
-      "notes": "Plans drones ciblant explicitement les Twin Center Towers (fermeture des toits et etages 15-28)."
+      "photometric_role": "drone_core",
+      "rgb_loss_weight": 1.1,
+      "notes": "Noyau Drone #1 : plans ciblant explicitement les Twin Center Towers (fermeture des toits et etages 15-28)."
     },
     {
       "id": "yt_casa_drone_hdr_2025",
@@ -252,7 +280,9 @@
       "segments": ["00:01:00-00:05:30"],
       "fps_extract": 2.0,
       "weight": 1.35,
-      "notes": "Survols 60fps HDR multi-altitudes pour stabiliser la fusion Aerial-to-Street."
+      "photometric_role": "drone_core",
+      "rgb_loss_weight": 1.25,
+      "notes": "Noyau Drone #2 : survols 60fps HDR multi-altitudes pour stabiliser la fusion Aerial-to-Street."
     },
     {
       "id": "yt_casa_drone_aug2026",
@@ -264,7 +294,9 @@
       "segments": ["00:00:20-00:04:30"],
       "fps_extract": 2.0,
       "weight": 1.35,
-      "notes": "3e source aerienne 4K toute recente (aout 2026) pour maximiser la parallaxe des hauts d'immeubles."
+      "photometric_role": "drone_core",
+      "rgb_loss_weight": 1.25,
+      "notes": "Noyau Drone #3 (aout 2026) pour maximiser la parallaxe des hauts d'immeubles."
     }
   ],
   "pipeline": {
@@ -274,7 +306,13 @@
     "min_sharpness_laplacian": 70.0,
     "enable_mapillary_stills": true,
     "enable_wikimedia_stills": true,
+    "enable_kartaview_stills": true,
     "mapillary_min_megapixels": 4.0,
+    "enable_seedvr2_restore": true,
+    "seedvr2_model": "seedvr2_ema_3b_fp16.safetensors",
+    "seedvr2_blend_alpha": 0.72,
+    "seedvr2_batch_size": 13,
+    "seedvr2_temporal_overlap": 3,
     "dynamic_mask_prompts": [
       "car",
       "bus",
@@ -304,10 +342,17 @@
     "enable_depth_loss": true,
     "enable_da3_depth": true,
     "enable_sky_alpha_loss": true,
+    "enable_solar_photometric_core": true,
+    "enable_lpips_edge_finisher": true,
+    "lpips_loss_lambda": 0.05,
+    "edge_loss_lambda": 0.03,
+    "finisher_start_frac": 0.72,
     "coarse_to_fine": true,
     "difix_passes": 3,
     "difix_novel_views": 96,
     "difix_model": "nvidia/difix_ref",
+    "enable_360_difix_sweeps": true,
+    "enable_cosmos_fixer_final_pass": true,
     "export_formats": ["ply", "spz", "rad", "3dtiles"]
   },
   "camera_presets": [

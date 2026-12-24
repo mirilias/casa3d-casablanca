@@ -46,7 +46,7 @@ def _patch_colmap(src: str) -> str:
     if old_resize in src and 'os.makedirs(os.path.dirname(resized_path)' not in src:
         src = src.replace(old_resize, new_resize, 1)
 
-    # 2. Extend Dataset.__init__ to accept da3_depth_dir & mask directories
+    # 2. Extend Dataset.__init__ to accept da3_depth_dir, frame_weights_json, & mask directories
     old_ds_init = (
         '    def __init__(\n'
         '        self,\n'
@@ -64,6 +64,7 @@ def _patch_colmap(src: str) -> str:
         '        patch_size: Optional[int] = None,\n'
         '        load_depths: bool = False,\n'
         '        da3_depth_dir: Optional[str] = None,\n'
+        '        frame_weights_json: Optional[str] = None,\n'
         '    ):'
     )
     if old_ds_init in src:
@@ -77,6 +78,21 @@ def _patch_colmap(src: str) -> str:
         '        if not os.path.isdir(self.dynamic_masks_dir):\n'
         '            self.dynamic_masks_dir = os.path.join(self.parser.data_dir, "masks")\n'
         '        self.sky_masks_dir = os.path.join(self.parser.data_dir, "sky_masks")\n'
+        '        self.rgb_weight_map = {}\n'
+        '        self.stills_rgb_weight = 1.45\n'
+        '        if frame_weights_json and os.path.isfile(frame_weights_json):\n'
+        '            import json as _json\n'
+        '            _fw = _json.loads(open(frame_weights_json, "r", encoding="utf-8").read())\n'
+        '            self.stills_rgb_weight = float(_fw.get("stills_rgb_loss_weight", 1.45))\n'
+        '            for _gk, _gv in (_fw.get("camera_groups") or {}).items():\n'
+        '                self.rgb_weight_map[_gk] = float(_gv.get("rgb_loss_weight", 1.0))\n'
+        '\n'
+        '    def _rgb_weight_for(self, image_name: str) -> float:\n'
+        '        grp = image_name.replace("\\\\", "/").split("/")[0]\n'
+        '        if "stills" in grp.lower():\n'
+        '            return self.stills_rgb_weight\n'
+        '        base_grp = grp.rsplit("_shot", 1)[0] if "_shot" in grp else grp\n'
+        '        return float(self.rgb_weight_map.get(grp, self.rgb_weight_map.get(base_grp, 1.0)))\n'
         '\n'
         '    @staticmethod\n'
         '    def _find_mask_path(mask_root: str, image_name: str) -> Optional[str]:\n'
@@ -177,6 +193,7 @@ def _patch_colmap(src: str) -> str:
         '            data["mask"] = torch.from_numpy(mask).bool()'
     )
     new_mask_assign = (
+        '        data["rgb_weight"] = torch.tensor(self._rgb_weight_for(image_name), dtype=torch.float32)\n'
         '        if mask is not None:\n'
         '            if int(mask.sum()) < 16:\n'
         '                mask = np.ones_like(mask, dtype=bool)\n'
@@ -199,10 +216,30 @@ def _patch_colmap(src: str) -> str:
 
 
 def _patch_simple_trainer(src: str) -> str:
-    # 1. Import patched colmap module
+    # 1. Import patched colmap module + lightweight Sobel high-frequency edge loss helper
+    sobel_helper = (
+        'from colmap_casa3d import Dataset, Parser\n\n'
+        'def _casa3d_sobel_edge_loss(pred: torch.Tensor, target: torch.Tensor, mask: Optional[torch.Tensor] = None) -> torch.Tensor:\n'
+        '    """Lightweight 3x3 Sobel high-frequency architectural edge L1 loss (<80 MB VRAM at 4K)."""\n'
+        '    p = pred.permute(0, 3, 1, 2)\n'
+        '    g = target.permute(0, 3, 1, 2)\n'
+        '    if mask is not None:\n'
+        '        m = mask.unsqueeze(1).to(p.dtype)\n'
+        '        p = p * m\n'
+        '        g = g * m\n'
+        '    kx = torch.tensor([[-1.0, 0.0, 1.0], [-2.0, 0.0, 2.0], [-1.0, 0.0, 1.0]], device=p.device, dtype=p.dtype) / 8.0\n'
+        '    ky = kx.t()\n'
+        '    kx = kx.view(1, 1, 3, 3).repeat(3, 1, 1, 1)\n'
+        '    ky = ky.view(1, 1, 3, 3).repeat(3, 1, 1, 1)\n'
+        '    px = F.conv2d(p, kx, padding=1, groups=3)\n'
+        '    gx = F.conv2d(g, kx, padding=1, groups=3)\n'
+        '    py = F.conv2d(p, ky, padding=1, groups=3)\n'
+        '    gy = F.conv2d(g, ky, padding=1, groups=3)\n'
+        '    return 0.5 * (F.l1_loss(px, gx) + F.l1_loss(py, gy))'
+    )
     src = src.replace(
         'from datasets.colmap import Dataset, Parser',
-        'from colmap_casa3d import Dataset, Parser',
+        sobel_helper,
         1,
     )
 
@@ -212,15 +249,25 @@ def _patch_simple_trainer(src: str) -> str:
         '    # 3DGUT (unscented transform + eval 3D)\n'
         '    with_ut: bool = False\n'
         '    with_eval3d: bool = False\n\n'
-        '    # --- Casa3D 2026 Hyper-Realism Extensions ---\n'
+        '    # --- Casa3D v1.1.0 ONLINE-MAX Hyper-Realism Extensions ---\n'
         '    # Sky alpha-zero suppression weight (requires sky_masks + --random_bkgd)\n'
         '    sky_alpha_lambda: float = 0.0\n'
         '    # Precomputed Depth Anything 3 float16 .npy depth maps directory\n'
         '    da3_depth_dir: Optional[str] = None\n'
         '    # Weight for masked scale-invariant DA3 disparity correlation loss\n'
         '    da3_depth_lambda: float = 0.05\n'
-        '    # Urban-GS modality-balanced frame sampling weights JSON\n'
+        '    # Urban-GS modality-balanced sampling + Solar Photometric Core RGB weights JSON\n'
         '    frame_weights_json: Optional[str] = None\n'
+        '    # Separate Solar Photometric Core RGB weighting (1.45x Hero/Stills, 0.35x Support) from 1.0x geometry/DA3\n'
+        '    solar_photometric_core: bool = False\n'
+        '    # Late-stage native-4K 512px patch LPIPS perceptual sharpening weight (stateless self.lpips.net)\n'
+        '    lpips_loss_lambda: float = 0.0\n'
+        '    # Late-stage full-frame Sobel architectural high-frequency edge loss weight\n'
+        '    edge_loss_lambda: float = 0.0\n'
+        '    # Step index where late-stage LPIPS + Sobel Edge Finisher activates (after geometry stabilizes)\n'
+        '    finisher_start_step: int = 32000\n'
+        '    # Patch size in native pixels for low-VRAM 4K LPIPS sharpening\n'
+        '    lpips_patch_size: int = 512\n'
         '    # Save parser.transform (4x4) here so PLY export can invert back to ENU Z-up\n'
         '    save_normalize_transform: Optional[str] = None\n'
         '    # Resume training weights from a previous gsplat checkpoint (.pt) for coarse-to-fine\n'
@@ -229,7 +276,7 @@ def _patch_simple_trainer(src: str) -> str:
     if old_cfg_anchor in src:
         src = src.replace(old_cfg_anchor, new_cfg_anchor, 1)
 
-    # 3. Pass da3_depth_dir to Dataset and persist normalize_transform.json
+    # 3. Pass da3_depth_dir & frame_weights_json to Dataset and persist normalize_transform.json
     old_trainset = (
         '            self.trainset = Dataset(\n'
         '                self.parser,\n'
@@ -245,6 +292,7 @@ def _patch_simple_trainer(src: str) -> str:
         '                patch_size=cfg.patch_size,\n'
         '                load_depths=cfg.depth_loss,\n'
         '                da3_depth_dir=cfg.da3_depth_dir,\n'
+        '                frame_weights_json=cfg.frame_weights_json,\n'
         '            )\n'
         '            if world_rank == 0 and cfg.save_normalize_transform:\n'
         '                tf_path = Path(cfg.save_normalize_transform)\n'
@@ -308,7 +356,7 @@ def _patch_simple_trainer(src: str) -> str:
         '                grp = Path(self.parser.image_names[idx]).parts[0]\n'
         '                base_grp = grp.rsplit("_shot", 1)[0] if "_shot" in grp else grp\n'
         '                info_g = grp_map.get(grp) or grp_map.get(base_grp, {})\n'
-        '                raw_w.append(max(0.1, float(info_g.get("weight", 1.0))))\n'
+        '                raw_w.append(max(0.1, float(info_g.get("weight", 1.25 if "stills" in grp.lower() else 1.0))))\n'
         '                is_drone.append(info_g.get("modality") == "drone")\n'
         '            sum_drone = sum(w for w, d in zip(raw_w, is_drone) if d)\n'
         '            sum_ground = sum(w for w, d in zip(raw_w, is_drone) if not d)\n'
@@ -347,7 +395,7 @@ def _patch_simple_trainer(src: str) -> str:
     if old_render_mode in src:
         src = src.replace(old_render_mode, new_render_mode, 1)
 
-    # 6. Guard masked L1 loss + inject Sky Alpha-Zero & DA3 Masked Pearson Disparity losses
+    # 6. Guard masked L1 loss + inject Solar Core RGB weight, Late-Stage LPIPS/Edge Finisher, Sky Alpha-Zero & DA3
     old_loss_block = (
         '            if masks is not None:\n'
         '                # Exclude masked pixels (e.g. ego vehicle) from L1.\n'
@@ -369,16 +417,48 @@ def _patch_simple_trainer(src: str) -> str:
 
     old_after_lerp = '            loss = torch.lerp(l1loss, ssimloss, cfg.ssim_lambda)'
     new_after_lerp = (
-        '            loss = torch.lerp(l1loss, ssimloss, cfg.ssim_lambda)\n'
+        '            photo_loss = torch.lerp(l1loss, ssimloss, cfg.ssim_lambda)\n'
+        '            rgb_w = float(data["rgb_weight"].mean().item()) if (cfg.solar_photometric_core and "rgb_weight" in data) else 1.0\n'
+        '            loss = photo_loss * rgb_w\n'
+        '            if step >= cfg.finisher_start_step:\n'
+        '                if cfg.edge_loss_lambda > 0.0:\n'
+        '                    loss = loss + (cfg.edge_loss_lambda * rgb_w) * _casa3d_sobel_edge_loss(colors, pixels, masks)\n'
+        '                if cfg.lpips_loss_lambda > 0.0 and hasattr(self, "lpips") and hasattr(self.lpips, "net"):\n'
+        '                    _lh, _lw = int(colors.shape[1]), int(colors.shape[2])\n'
+        '                    _ps = min(int(cfg.lpips_patch_size), _lh, _lw)\n'
+        '                    if _ps >= 64:\n'
+        '                        _by, _bx, _bcov = 0, 0, -1.0\n'
+        '                        for _ in range(4):\n'
+        '                            _cy = int(np.random.randint(0, max(_lh - _ps + 1, 1)))\n'
+        '                            _cx = int(np.random.randint(0, max(_lw - _ps + 1, 1)))\n'
+        '                            _cov = float(masks[:, _cy : _cy + _ps, _cx : _cx + _ps].float().mean().item()) if masks is not None else 1.0\n'
+        '                            if _cov > _bcov:\n'
+        '                                _bcov, _by, _bx = _cov, _cy, _cx\n'
+        '                                if _cov >= 0.90:\n'
+        '                                    break\n'
+        '                        if _bcov >= 0.35:\n'
+        '                            _pc = colors[:, _by : _by + _ps, _bx : _bx + _ps, :]\n'
+        '                            _pg = pixels[:, _by : _by + _ps, _bx : _bx + _ps, :]\n'
+        '                            if masks is not None:\n'
+        '                                _pm = masks[:, _by : _by + _ps, _bx : _bx + _ps, None]\n'
+        '                                _pc = _pc * _pm\n'
+        '                                _pg = _pg * _pm\n'
+        '                            _lpips_val = self.lpips.net(\n'
+        '                                _pc.permute(0, 3, 1, 2).clamp(0.0, 1.0),\n'
+        '                                _pg.permute(0, 3, 1, 2).clamp(0.0, 1.0),\n'
+        '                                normalize=True,\n'
+        '                            ).mean()\n'
+        '                            loss = loss + (cfg.lpips_loss_lambda * rgb_w) * _lpips_val\n'
         '            sky_mask = data["sky_mask"].to(device) if "sky_mask" in data else None\n'
         '            if sky_mask is not None and cfg.sky_alpha_lambda > 0.0 and sky_mask.any():\n'
-        '                # Drive sky opacity to 0 under random_bkgd for clean HDRI sky replacement\n'
+        '                # Drive sky opacity to 0 under random_bkgd for clean HDRI sky replacement (full 1.0x weight)\n'
         '                loss = loss + cfg.sky_alpha_lambda * alphas.squeeze(-1)[sky_mask].mean()\n'
         '            if (\n'
         '                "da3_depth" in data\n'
         '                and depths is not None\n'
         '                and cfg.da3_depth_lambda > 0.0\n'
         '            ):\n'
+        '                # Dense metric DA3 depth supervision stays at full 1.0x across ALL videos (Hero + Support)\n'
         '                gt_d = data["da3_depth"].to(device)\n'
         '                pred_d = depths.squeeze(-1)\n'
         '                valid_d = (gt_d > 1e-3) & (pred_d > 1e-3) & torch.isfinite(gt_d)\n'
@@ -739,7 +819,7 @@ if __name__ == "__main__":
 
 
 def _build_camera_group_weights(zone: ZoneConfig) -> dict[str, Any]:
-    """Compute Urban-GS modality-balanced sampling metadata from zone.youtube_sources."""
+    """Compute Urban-GS modality-balanced sampling + Solar Photometric Core RGB weights metadata."""
     groups: dict[str, dict[str, Any]] = {}
     for src in zone.youtube_sources:
         existing = groups.get(src.camera_group)
@@ -747,11 +827,15 @@ def _build_camera_group_weights(zone: ZoneConfig) -> dict[str, Any]:
             groups[src.camera_group] = {
                 "modality": src.modality,
                 "weight": float(src.weight),
+                "photometric_role": src.photometric_role,
+                "rgb_loss_weight": float(src.rgb_loss_weight),
                 "source_id": src.id,
             }
     return {
         "zone_id": zone.zone_id,
         "target_drone_sampling_prob": 0.33,
+        "solar_photometric_core": bool(zone.pipeline.enable_solar_photometric_core),
+        "stills_rgb_loss_weight": 1.45,
         "camera_groups": groups,
     }
 
@@ -772,6 +856,7 @@ def build_gsplat_command(
     out_dir = workdir / "04_splats"
     steps = int(steps_override if steps_override is not None else p.gsplat_steps)
     refine_stop = max(1000, int(round(steps * 0.8333)))
+    finisher_start = max(1000, int(round(p.gsplat_steps * p.finisher_start_frac)))
     script_path = trainer_script or str(out_dir / "trainer_casa3d" / "simple_trainer_casa3d.py")
 
     # Explicit max_steps + save_steps + ply_steps + strategy.refine-stop-iter with steps_scaler=1.0
@@ -842,6 +927,19 @@ def build_gsplat_command(
             "--save_normalize_transform",
             str(out_dir / "normalize_transform.json"),
         ])
+        if p.enable_solar_photometric_core:
+            cmd.append("--solar_photometric_core")
+        if p.enable_lpips_edge_finisher:
+            cmd.extend([
+                "--lpips_loss_lambda",
+                f"{p.lpips_loss_lambda:.4f}",
+                "--edge_loss_lambda",
+                f"{p.edge_loss_lambda:.4f}",
+                "--finisher_start_step",
+                str(finisher_start),
+                "--lpips_patch_size",
+                "512",
+            ])
         if resume_ckpt is not None:
             cmd.extend(["--resume_ckpt", str(resume_ckpt)])
 
@@ -883,7 +981,14 @@ set -euo pipefail
 THREEDGRUT_REPO="${{THREEDGRUT_REPO:-/opt/3dgrut}}"
 THREEDGRUT_CONFIG="${{THREEDGRUT_CONFIG:-apps/colmap_3dgut_mcmc_nht.yaml}}"
 POSES_DIR="{poses_dir}"
-SRC_IMAGES="{workdir / '01_ingest' / 'images'}"
+RESTORED_IMAGES="{workdir / '03b_restored_images' / 'images'}"
+RAW_INGEST_IMAGES="{workdir / '01_ingest' / 'images'}"
+if [ -d "$RESTORED_IMAGES" ] && [ -n "$(find "$RESTORED_IMAGES" -type f \\( -name '*.jpg' -o -name '*.jpeg' -o -name '*.png' \\) | head -n 1)" ]; then
+  SRC_IMAGES="$RESTORED_IMAGES"
+  echo "[3DGRUT] Using Stage 3.5 SeedVR2 temporally restored 4K images: $SRC_IMAGES"
+else
+  SRC_IMAGES="$RAW_INGEST_IMAGES"
+fi
 DYN_MASKS="{workdir / '02_masks' / 'dynamic_masks'}"
 GRUT_DATA="{grut_dataset}"
 RT_OUT="{rt_out}"
@@ -895,7 +1000,7 @@ if [ ! -f "$THREEDGRUT_REPO/train.py" ]; then
 fi
 
 # Build an isolated symlinked COLMAP mirror (04_splats/3dgrut_dataset/{{sparse,images}}) so co-located
-# <image_stem>_mask.png symlinks NEVER mutate 01_ingest/images (preserving safe S2/S3/DA3 reruns).
+# <image_stem>_mask.png symlinks NEVER mutate 01_ingest/images or 03b_restored_images/images.
 rm -rf "$GRUT_DATA"
 mkdir -p "$GRUT_DATA/images"
 ln -sfn "$POSES_DIR/sparse" "$GRUT_DATA/sparse"
@@ -963,12 +1068,12 @@ def run_train_3dgut(
     *,
     dry_run: bool = True,
 ) -> dict[str, Any]:
-    """Generate patched gsplat 3DGUT/PPISP/DA3/Urban-GS training scripts + 3DGRUT RT script, and optionally run."""
+    """Generate patched gsplat 3DGUT/PPISP/DA3/Solar-Core/LPIPS-Edge training scripts + 3DGRUT RT script."""
     p = zone.pipeline
     out_dir = workdir / "04_splats"
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Write real helper scripts & modality weights consumed during GPU execution
+    # Write real helper scripts & modality + Solar Core weights consumed during GPU execution
     patch_script = out_dir / "patch_gsplat_casa3d.py"
     patch_script.write_text(PATCH_GSPLAT_SCRIPT, encoding="utf-8")
     patch_script.chmod(0o755)
@@ -1035,12 +1140,12 @@ python3 "{da3_script}" \\
 """
 
     if use_ctf:
-        train_block = f"""# 3) Coarse-to-Fine 3DGS Training (1080p global geometry lock -> 4K native detail)
+        train_block = f"""# 3) Coarse-to-Fine 3DGS Training (1080p global geometry lock -> 4K native + LPIPS/Sobel Edge Finisher)
 COARSE_TO_FINE="${{COARSE_TO_FINE:-1}}"
 if [ "$COARSE_TO_FINE" = "1" ]; then
   echo ">>> [Stage 4A] Coarse pass: {coarse_steps} steps @ data_factor=2"
 {_format_shell_cmd(coarse_cmd)}
-  echo ">>> [Stage 4B] Fine pass: resuming to {p.gsplat_steps} steps @ data_factor=1 (4K native)"
+  echo ">>> [Stage 4B] Fine pass: resuming to {p.gsplat_steps} steps @ data_factor=1 (4K native + Finisher)"
 {_format_shell_cmd(fine_cmd)}
 else
   echo ">>> [Stage 4] Single-pass 4K native: {p.gsplat_steps} steps"
@@ -1054,13 +1159,22 @@ fi"""
     script_body = f"""#!/usr/bin/env bash
 set -euo pipefail
 
-# Casa3D Stage 4 — 2026 3DGS Training (gsplat v1.6+ / MCMC / PPISP / DA3 Depth / Sky Alpha / Urban-GS)
+# Casa3D Stage 4 (v1.1.0 ONLINE-MAX) — gsplat v1.6+ / MCMC / PPISP / DA3 / Solar Core / LPIPS+Edge Finisher
 GSPLAT_EXAMPLES="${{GSPLAT_EXAMPLES:-/opt/gsplat/examples}}"
 PATCHED_DIR="{out_dir / 'trainer_casa3d'}"
 export PYTHONPATH="$PATCHED_DIR:$GSPLAT_EXAMPLES:${{PYTHONPATH:-}}"
 
-# 0) Link Stage 1 images and Stage 2 dynamic/sky masks into COLMAP dataset root
-ln -sfn "{workdir / '01_ingest' / 'images'}" "{workdir / '03_poses' / 'images'}"
+# 0) Link training images (prefer Stage 3.5 SeedVR2 temporally restored 4K frames when available) + Stage 2 masks
+RESTORED_IMAGES="{workdir / '03b_restored_images' / 'images'}"
+RAW_INGEST_IMAGES="{workdir / '01_ingest' / 'images'}"
+if [ -d "$RESTORED_IMAGES" ] && [ -n "$(find "$RESTORED_IMAGES" -type f \\( -name '*.jpg' -o -name '*.jpeg' -o -name '*.png' \\) | head -n 1)" ]; then
+  TRAIN_IMAGES="$RESTORED_IMAGES"
+  echo ">>> [Stage 4] Using Stage 3.5 SeedVR2 restored 4K images: $TRAIN_IMAGES (SfM poses locked on untouched originals)"
+else
+  TRAIN_IMAGES="$RAW_INGEST_IMAGES"
+  echo ">>> [Stage 4] Using Stage 1 curated images: $TRAIN_IMAGES"
+fi
+ln -sfn "$TRAIN_IMAGES" "{workdir / '03_poses' / 'images'}"
 if [ -d "{workdir / '02_masks' / 'dynamic_masks'}" ]; then
   ln -sfn "{workdir / '02_masks' / 'dynamic_masks'}" "{workdir / '03_poses' / 'dynamic_masks'}"
 elif [ -d "{workdir / '02_masks' / 'masks'}" ]; then
@@ -1070,7 +1184,7 @@ if [ -d "{workdir / '02_masks' / 'sky_masks'}" ]; then
   ln -sfn "{workdir / '02_masks' / 'sky_masks'}" "{workdir / '03_poses' / 'sky_masks'}"
 fi
 
-# 1) Generate Casa3D-patched gsplat trainer (dynamic/sky masks + DA3 + Urban-GS + nested-dir + transform export)
+# 1) Generate Casa3D-patched gsplat trainer (masks + DA3 + Solar Core + LPIPS/Sobel Finisher + Urban-GS + transform)
 python3 "{patch_script}" --gsplat-examples "$GSPLAT_EXAMPLES" --out-dir "$PATCHED_DIR"
 {da3_block}
 {train_block}
@@ -1135,6 +1249,9 @@ fi
             "ppisp_controller_disabled_for_ply": p.enable_ppisp,
             "da3_dense_depth_supervision": p.enable_da3_depth,
             "sky_alpha_zero_loss": p.enable_sky_alpha_loss,
+            "solar_photometric_core": p.enable_solar_photometric_core,
+            "late_stage_lpips_edge_finisher": p.enable_lpips_edge_finisher,
+            "seedvr2_restored_images_preferred": p.enable_seedvr2_restore,
             "urban_gs_modality_balanced_sampling": True,
             "pose_refinement": not p.enable_3dgut,
             "antialiased_pinhole": not p.enable_3dgut,

@@ -91,8 +91,8 @@ class BuildEstimate:
 
 
 def _pick_recommended_gpu(peak_vram_gb: float, quality_profile: str) -> str:
-    if peak_vram_gb > 44.0:
-        return "gcp_g4"
+    if quality_profile == "max" or peak_vram_gb > 44.0:
+        return "gcp_g4 (GCP 96GB+RT) or h100 (80GB)"
     if quality_profile == "ultra" or peak_vram_gb > 22.0:
         return "gcp_g4 (GCP 96GB+RT) or l40s (48GB)"
     return "l40s or rtx4090"
@@ -120,7 +120,7 @@ def estimate_build(
         eff_length = corridor_length_m if corridor_length_m != 450.0 else zone.corridor_length_m
         profile = quality_profile or zone.pipeline.quality_profile
         base_width = zone.pipeline.max_image_width_px
-        if quality_profile == "ultra":
+        if quality_profile in {"ultra", "max"}:
             width_px = max(base_width, 3840)
         elif quality_profile == "standard":
             width_px = min(base_width, 1920)
@@ -132,17 +132,27 @@ def estimate_build(
         base_splats = zone.pipeline.gsplat_max_splats
         steps = zone.pipeline.gsplat_steps
         passes = zone.pipeline.difix_passes if difix_passes is None else int(difix_passes)
+        use_seedvr2 = bool(zone.pipeline.enable_seedvr2_restore)
 
-        if quality_profile == "ultra":
+        if quality_profile == "max":
+            base_frames = max(base_frames, 3600)
+            base_splats = max(base_splats, 10_000_000)
+            steps = max(steps, 60_000)
+            use_seedvr2 = True
+            if difix_passes is None:
+                passes = max(passes, 4)
+        elif quality_profile == "ultra":
             base_frames = max(base_frames, 3000)
             base_splats = max(base_splats, 6_500_000)
             steps = max(steps, 45_000)
+            use_seedvr2 = True
             if difix_passes is None:
                 passes = max(passes, 3)
         elif quality_profile == "standard":
             base_frames = min(base_frames, 1800)
             base_splats = min(base_splats, 3_500_000)
             steps = min(steps, 30_000)
+            use_seedvr2 = False
             if difix_passes is None:
                 passes = min(passes, 2)
 
@@ -152,49 +162,60 @@ def estimate_build(
         eff_length = corridor_length_m
         profile = quality_profile or "standard"
         scale = max(0.35, eff_length / 450.0)
-        if profile == "ultra":
+        if profile == "max":
+            width_px = 3840
+            frames = int(round(3600 * scale + (450 if include_field_360 else 0)))
+            splats = int(round(10_000_000 * (scale ** 0.85) * (1.10 if include_field_360 else 1.0)))
+            steps = 60_000
+            passes = 4 if difix_passes is None else int(difix_passes)
+            use_seedvr2 = True
+        elif profile == "ultra":
             width_px = 3840
             frames = int(round(3000 * scale + (450 if include_field_360 else 0)))
             splats = int(round(6_500_000 * (scale ** 0.85) * (1.10 if include_field_360 else 1.0)))
             steps = 45_000
             passes = 3 if difix_passes is None else int(difix_passes)
+            use_seedvr2 = True
         else:
             width_px = 1920
             frames = int(round(1600 * scale + (450 if include_field_360 else 0)))
             splats = int(round(3_200_000 * (scale ** 0.88) * (1.15 if include_field_360 else 1.0)))
             steps = 30_000
             passes = 2 if difix_passes is None else int(difix_passes)
+            use_seedvr2 = False
 
     # Raw 3DGS PLY (~248 bytes/splat) vs Niantic SPZ v4 (~24 bytes/splat, ~90% smaller)
     ply_mb = (splats * 248) / (1024 * 1024)
     spz_mb = (splats * 24) / (1024 * 1024)
 
-    # Real VRAM envelope for gsplat v1.6+ MCMC + 3DGUT + PPISP + DA3 depth:
-    # 4K (--data_factor 1, 3840x2160) has 4x pixel buffers/radix-sort tiles vs 1080p.
-    # At 6.5M splats @ 4K with --packed --sh_fp16 --visible_adam --eval_steps -1: ~32-38 GB peak
-    # (unpacked + 4K eval LPIPS spikes past 38-42 GB -> OOM on 24GB GPUs).
+    # Real VRAM envelope for gsplat v1.6+ MCMC + 3DGUT + PPISP + DA3 + 512px LPIPS/Edge Finisher:
+    # - ULTRA (6.5M splats @ 4K, --packed --sh_fp16 --visible_adam --eval_steps -1): ~36-38 GB peak (fits 48GB L40S / 80-96GB)
+    # - MAX (10M splats @ 4K + SeedVR2 7B tiled): ~49-53 GB peak (fits 80GB A100/H100 & 96GB GCP G4; OOM on 24GB/48GB)
     res_factor = (width_px / 1920.0) ** 2
     splat_m = splats / 1_000_000.0
     base_vram = 4.2
     splat_state_vram = splat_m * (1.85 + 0.35 * res_factor)
     framebuffer_vram = 2.2 * res_factor
+    finisher_vram = 0.8 if profile in {"ultra", "max"} else 0.4
     difix_overhead_vram = 2.0 if passes > 0 else 0.0
-    peak_vram = round(base_vram + splat_state_vram + framebuffer_vram + difix_overhead_vram, 1)
+    peak_vram = round(base_vram + splat_state_vram + framebuffer_vram + finisher_vram + difix_overhead_vram, 1)
     fits = peak_vram <= (vram_cap - 1.5)
 
-    # Host RAM (without --cache_images, which would add ~75 GB at 4K x 3000 frames) and peak disk
+    # Host RAM (without --cache_images) and peak disk (accounting for optional SeedVR2 restored 4K cache)
     peak_host_ram_gb = round(
         max(32.0, 22.0 + (frames / 1000.0) * (11.0 if width_px >= 3000 else 5.5)),
         1,
     )
     raw_frame_gb = frames * (0.048 if width_px >= 3000 else 0.016)
+    restored_frame_gb = (frames * (0.024 if width_px >= 3000 else 0.008)) if use_seedvr2 else 0.0
     da3_depth_gb = frames * (0.016 if width_px >= 3000 else 0.005)
     ckpt_and_export_gb = (ply_mb * 6.5) / 1024.0
-    estimated_disk_gb = round(45.0 + raw_frame_gb + da3_depth_gb + ckpt_and_export_gb, 1)
+    estimated_disk_gb = round(45.0 + raw_frame_gb + restored_frame_gb + da3_depth_gb + ckpt_and_export_gb, 1)
 
-    # Realistic end-to-end runtime (ULTRA 4K/6.5M/45k/3x Difix = ~2.5-4.5h on G4/H100/L40S)
+    # Realistic end-to-end runtime (MAX 4K/10M/60k/SeedVR2-7B/4x Difix+Fixer = ~4.5-5.5h on GCP G4 / H100)
     res_time_factor = 0.55 + 0.45 * (width_px / 1920.0)
     corridor_scale = max(0.35, eff_length / 450.0)
+    seedvr2_factor = 1.45 if profile == "max" else 1.0
     stages = {
         "s00_osm_prior": 0.5,
         "s01_video_ingest": round((10.0 + 6.5 * (width_px / 1920.0)) * corridor_scale, 1),
@@ -202,11 +223,17 @@ def estimate_build(
             (18.0 * (frames / 1600.0) * (0.7 + 0.3 * (width_px / 1920.0))) / speed, 1
         ),
         "s03_hloc_colmap4_poses": round((24.0 * (frames / 1600.0) ** 1.15) / speed, 1),
+        "s03b_seedvr2_restore": round(
+            ((22.0 * (frames / 1600.0) * (0.65 + 0.35 * (width_px / 1920.0)) * seedvr2_factor) / speed),
+            1,
+        )
+        if use_seedvr2
+        else 0.0,
         "s04_da3_gsplat_train": round(
-            (32.0 * (splats / 3_200_000.0) * (steps / 30_000.0) * res_time_factor) / speed, 1
+            (34.0 * (splats / 3_200_000.0) * (steps / 30_000.0) * res_time_factor) / speed, 1
         ),
         "s05_difix3d_refine": round(
-            (16.0 * passes * corridor_scale * (0.75 + 0.25 * (width_px / 1920.0))) / speed, 1
+            (17.5 * passes * corridor_scale * (0.75 + 0.25 * (width_px / 1920.0))) / speed, 1
         ),
         "s06_spz_rad_3dtiles_export": round(7.5 * (splats / 3_200_000.0), 1),
     }
@@ -217,13 +244,13 @@ def estimate_build(
     if not fits:
         vram_notes = (
             f"OOM RISK on {gpu_key} ({vram_cap:.0f} GB < {peak_vram:.1f} GB peak for {profile.upper()} "
-            f"{width_px}px / {splat_m:.1f}M splats). Use {recommended}, or pass --quality standard "
-            f"(1080p / <=3.5M splats) or --patch_size 1024."
+            f"{width_px}px / {splat_m:.1f}M splats). Use {recommended}, or pass --quality ultra/standard "
+            f"or --patch_size 1024."
         )
     else:
         vram_notes = (
-            f"Fits single {gpu_key} ({vram_cap:.0f} GB) with --packed --sh_fp16 --visible_adam --eval_steps -1. "
-            f"Keep --cache_images OFF at 4K (saves ~75 GB host RAM); provision >= {max(400, int(estimated_disk_gb * 2))} GB disk."
+            f"Fits single {gpu_key} ({vram_cap:.0f} GB) with --packed --sh_fp16 --visible_adam --eval_steps -1 "
+            f"(512px patch LPIPS + VAE-tiled SeedVR2). Keep --cache_images OFF at 4K; provision >= {max(450, int(estimated_disk_gb * 1.8))} GB disk."
         )
 
     return BuildEstimate(

@@ -22,10 +22,14 @@ try {
 }
 
 const host = document.getElementById('canvas-host');
+const hudPanel = document.getElementById('hud-panel');
+const restoreHudBtn = document.getElementById('restore-hud');
 const zoneSelect = document.getElementById('zone-select');
 const presetContainer = document.getElementById('preset-buttons');
 const statusEl = document.getElementById('status-text');
 const modeEl = document.getElementById('mode-text');
+const compassEl = document.getElementById('compass-text');
+const navHintEl = document.getElementById('nav-hint');
 const dropzone = document.getElementById('dropzone');
 const toggleOsmBtn = document.getElementById('toggle-osm');
 const toggleWireBtn = document.getElementById('toggle-wire');
@@ -34,6 +38,14 @@ const toggleAcesBtn = document.getElementById('toggle-aces');
 const toggleHazeBtn = document.getElementById('toggle-haze');
 const toggleHybridBtn = document.getElementById('toggle-hybrid');
 const toggleFlipBtn = document.getElementById('toggle-flip');
+const toggleAutoPanBtn = document.getElementById('toggle-autopan');
+const toggleSharp360Btn = document.getElementById('toggle-sharp360');
+const toggleFullscreenBtn = document.getElementById('toggle-fullscreen');
+const toggleHudBtn = document.getElementById('toggle-hud');
+const fovSlider = document.getElementById('fov-slider');
+const fovValueEl = document.getElementById('fov-value');
+const btnSnapshot = document.getElementById('btn-snapshot');
+const btnVr = document.getElementById('btn-vr');
 
 // Spark 2.4 performance best practice: antialias: false (MSAA hurts fill-rate on millions of splats)
 const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
@@ -43,24 +55,29 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 // Default NoToneMapping avoids double-tonemapping SDR-trained YouTube 3DGS splats; ACES toggleable in HUD
 renderer.toneMapping = THREE.NoToneMapping;
 renderer.toneMappingExposure = 1.0;
+renderer.xr.enabled = true;
 host.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.2, 4500);
+const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.2, 4500);
+camera.rotation.order = 'YXZ';
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.06;
 controls.maxPolarAngle = Math.PI * 0.495;
+controls.autoRotateSpeed = 1.15;
 
 // Spark 2.4 REQUIREMENT: explicitly instantiate SparkRenderer and add it to the scene!
+// Sharp 360° default raises behindFoveate + lodSplatScale so 360° spins stay instantaneously crisp.
+let sharp360Enabled = true;
 let sparkRenderer = null;
 if (SparkRenderer) {
   sparkRenderer = new SparkRenderer({
     renderer,
     pagedExtSplats: true,
-    lodSplatScale: 1.5,
-    behindFoveate: 0.15,
-    blurAmount: 0.3,
+    lodSplatScale: 2.0,
+    behindFoveate: 0.65,
+    blurAmount: 0.25,
     focalDistance: 0.0,
     apertureAngle: 0.0,
   });
@@ -93,14 +110,29 @@ let currentHybridGroup = null;
 let currentBlobUrl = null;
 let currentManifest = null;
 let currentMoodKey = 'day';
+let navMode = 'orbit'; // 'orbit' | 'walk360'
+let autoPan360 = false;
 let wireframeEnabled = false;
 let dofEnabled = false;
 let acesEnabled = false;
 let hazeEnabled = true;
 let hybridPbrEnabled = false;
 let flip180Enabled = false;
+let hudHidden = false;
 let animTargetPos = null;
 let animTargetLook = null;
+
+// 360° Walk / Free-Look state (full 0..360° yaw + -82°..+85° pitch, AZERTY ZQSD + QWERTY WASD + Arrows)
+let walkYaw = 0.0;
+let walkPitch = 0.0;
+let isDragging360 = false;
+let lastPointerX = 0;
+let lastPointerY = 0;
+const keysPressed = new Set();
+const _clock = new THREE.Clock();
+const _fwdVec = new THREE.Vector3();
+const _rightVec = new THREE.Vector3();
+const _lookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 
 // Cancel camera preset flight immediately when the user grabs OrbitControls
 controls.addEventListener('start', () => {
@@ -511,11 +543,98 @@ function setOsmAndGridVisibility(visible) {
   if (toggleOsmBtn) toggleOsmBtn.classList.toggle('active', visible);
 }
 
-function flyToPreset(preset) {
-  animTargetPos = enuToThree(preset.position_enu);
-  animTargetLook = enuToThree(preset.target_enu);
-  camera.fov = preset.fov || 50;
+function setFov(deg) {
+  const clamped = THREE.MathUtils.clamp(Number(deg) || 54, 32, 82);
+  camera.fov = clamped;
   camera.updateProjectionMatrix();
+  if (fovSlider) fovSlider.value = String(Math.round(clamped));
+  if (fovValueEl) fovValueEl.textContent = `${Math.round(clamped)}°`;
+}
+
+function applySharp360Setting() {
+  const lodScale = sharp360Enabled ? 2.0 : 1.5;
+  const behindFov = sharp360Enabled ? 0.65 : 0.20;
+  if (sparkRenderer) {
+    sparkRenderer.lodSplatScale = lodScale;
+    sparkRenderer.behindFoveate = behindFov;
+  }
+  if (currentSplatMesh) {
+    if ('lodScale' in currentSplatMesh) currentSplatMesh.lodScale = lodScale;
+    if ('behindFoveate' in currentSplatMesh) currentSplatMesh.behindFoveate = behindFov;
+  }
+}
+
+function setNavMode(mode) {
+  const next = mode === 'walk360' ? 'walk360' : 'orbit';
+  if (next === navMode) return;
+  navMode = next;
+  animTargetPos = null;
+  animTargetLook = null;
+
+  document.querySelectorAll('[data-nav]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.nav === navMode);
+  });
+
+  if (navMode === 'walk360') {
+    controls.enabled = false;
+    controls.autoRotate = false;
+    // Sync current camera look direction into YXZ yaw/pitch with zero visual jump
+    _lookEuler.setFromQuaternion(camera.quaternion, 'YXZ');
+    walkYaw = _lookEuler.y;
+    walkPitch = THREE.MathUtils.clamp(_lookEuler.x, THREE.MathUtils.degToRad(-82), THREE.MathUtils.degToRad(85));
+    // Drop to eye-level street walk (1.75m) if currently high in orbit
+    if (camera.position.y > 12.0) {
+      camera.position.y = 1.75;
+    }
+    if (navHintEl) {
+      navHintEl.textContent = '360° Pieton actif: glisser pour regarder a 360° (+85° tours), ZQSD/WASD/Fleches marcher, E/A monter/descendre, Shift courir.';
+    }
+    statusEl.textContent = 'Mode 360° Pieton (1.75m)';
+  } else {
+    isDragging360 = false;
+    camera.getWorldDirection(_fwdVec);
+    controls.target.copy(camera.position).addScaledVector(_fwdVec, 28.0);
+    controls.enabled = true;
+    controls.autoRotate = autoPan360;
+    if (navHintEl) {
+      navHintEl.textContent = 'Orbite: clic gauche tourner, droit deplacer, molette zoom. Mode 360° Pieton: glisser 360° + ZQSD/WASD/Fleches (Shift accelerer).';
+    }
+    statusEl.textContent = 'Mode Orbite 3D';
+  }
+}
+
+function setHudHidden(hidden) {
+  hudHidden = Boolean(hidden);
+  if (hudPanel) hudPanel.classList.toggle('hidden', hudHidden);
+  if (restoreHudBtn) restoreHudBtn.classList.toggle('visible', hudHidden);
+}
+
+function updateCompassTelemetry() {
+  if (!compassEl) return;
+  camera.getWorldDirection(_fwdVec);
+  // In Three.js RUB (+X = East, +Y = Up, -Z = North), compass azimuth clockwise from North = atan2(x, -z)
+  let deg = Math.round(THREE.MathUtils.radToDeg(Math.atan2(_fwdVec.x, -_fwdVec.z)));
+  if (deg < 0) deg += 360;
+  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
+  const card = dirs[Math.round(deg / 45) % 8];
+  const alt = Math.max(0, camera.position.y).toFixed(1);
+  compassEl.textContent = `Cap ${String(deg).padStart(3, '0')}° ${card} · Alt ${alt}m · FOV ${Math.round(camera.fov)}°`;
+}
+
+function flyToPreset(preset) {
+  const pos = enuToThree(preset.position_enu);
+  const tgt = enuToThree(preset.target_enu);
+  if (navMode === 'walk360') {
+    camera.position.copy(pos);
+    camera.lookAt(tgt);
+    _lookEuler.setFromQuaternion(camera.quaternion, 'YXZ');
+    walkYaw = _lookEuler.y;
+    walkPitch = THREE.MathUtils.clamp(_lookEuler.x, THREE.MathUtils.degToRad(-82), THREE.MathUtils.degToRad(85));
+  } else {
+    animTargetPos = pos;
+    animTargetLook = tgt;
+  }
+  setFov(preset.fov || 54);
 }
 
 function mountSplatMesh({ url, label, paged = false }) {
@@ -523,19 +642,21 @@ function mountSplatMesh({ url, label, paged = false }) {
   disposeCurrentSplat();
 
   const modifier = ensureDynoAtmosphereModifier();
+  const lodScale = sharp360Enabled ? 2.0 : 1.5;
+  const behindFov = sharp360Enabled ? 0.65 : 0.20;
   const options = paged
     ? {
         url,
         paged: true,
-        lodScale: 1.5,
-        behindFoveate: 0.15,
+        lodScale,
+        behindFoveate: behindFov,
       }
     : {
         url,
         extSplats: true,
         lod: true,
-        lodScale: 1.5,
-        behindFoveate: 0.15,
+        lodScale,
+        behindFoveate: behindFov,
       };
 
   if (modifier) {
@@ -546,6 +667,7 @@ function mountSplatMesh({ url, label, paged = false }) {
     statusEl.textContent = `Splat pret: ${label}`;
     setOsmAndGridVisibility(false);
     syncAtmosphereToSplat();
+    applySharp360Setting();
     await refreshSplatEnvMap();
   };
 
@@ -650,8 +772,150 @@ async function loadZone(zoneId) {
   modeEl.textContent = 'OSM 3D Prior (en attente du .rad / .spz GPU)';
 }
 
+// 360° Free-Look mouse & touch drag handlers (active in walk360 mode)
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (navMode !== 'walk360') return;
+  isDragging360 = true;
+  lastPointerX = e.clientX;
+  lastPointerY = e.clientY;
+  renderer.domElement.setPointerCapture?.(e.pointerId);
+});
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (navMode !== 'walk360' || !isDragging360) return;
+  const dx = e.clientX - lastPointerX;
+  const dy = e.clientY - lastPointerY;
+  lastPointerX = e.clientX;
+  lastPointerY = e.clientY;
+  const sens = 0.0032;
+  walkYaw -= dx * sens;
+  walkPitch = THREE.MathUtils.clamp(
+    walkPitch - dy * sens,
+    THREE.MathUtils.degToRad(-82),
+    THREE.MathUtils.degToRad(85)
+  );
+});
+
+const stopDrag360 = () => {
+  isDragging360 = false;
+};
+renderer.domElement.addEventListener('pointerup', stopDrag360);
+renderer.domElement.addEventListener('pointercancel', stopDrag360);
+
+renderer.domElement.addEventListener(
+  'wheel',
+  (e) => {
+    if (navMode !== 'walk360') return;
+    e.preventDefault();
+    setFov(camera.fov + Math.sign(e.deltaY) * 2.5);
+  },
+  { passive: false }
+);
+
+// Keyboard support: AZERTY (ZQSD) + QWERTY (WASD) + Arrows + H (hide HUD) + F (fullscreen)
+window.addEventListener('keydown', (e) => {
+  if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+  const k = e.key.toLowerCase();
+  if (k === 'h') {
+    setHudHidden(!hudHidden);
+    return;
+  }
+  keysPressed.add(k);
+});
+window.addEventListener('keyup', (e) => {
+  keysPressed.delete(e.key.toLowerCase());
+});
+
 // UI event bindings
 zoneSelect.addEventListener('change', (e) => loadZone(e.target.value));
+
+document.querySelectorAll('[data-nav]').forEach((btn) => {
+  btn.addEventListener('click', () => setNavMode(btn.dataset.nav));
+});
+
+if (toggleAutoPanBtn) {
+  toggleAutoPanBtn.addEventListener('click', (e) => {
+    autoPan360 = !autoPan360;
+    e.currentTarget.classList.toggle('active', autoPan360);
+    controls.autoRotate = navMode === 'orbit' && autoPan360;
+  });
+}
+
+if (toggleSharp360Btn) {
+  toggleSharp360Btn.addEventListener('click', (e) => {
+    sharp360Enabled = !sharp360Enabled;
+    e.currentTarget.classList.toggle('active', sharp360Enabled);
+    applySharp360Setting();
+  });
+}
+
+if (toggleFullscreenBtn) {
+  toggleFullscreenBtn.addEventListener('click', async () => {
+    try {
+      if (!document.fullscreenElement) {
+        await document.documentElement.requestFullscreen();
+      } else {
+        await document.exitFullscreen();
+      }
+    } catch (err) {
+      console.warn('Fullscreen unavailable:', err);
+    }
+  });
+}
+
+if (toggleHudBtn) {
+  toggleHudBtn.addEventListener('click', () => setHudHidden(true));
+}
+if (restoreHudBtn) {
+  restoreHudBtn.addEventListener('click', () => setHudHidden(false));
+}
+
+if (fovSlider) {
+  fovSlider.addEventListener('input', (e) => setFov(e.target.value));
+}
+
+if (btnSnapshot) {
+  btnSnapshot.addEventListener('click', () => {
+    renderer.render(scene, camera);
+    const link = document.createElement('a');
+    link.download = `casa3d_${zoneSelect.value}_360.png`;
+    link.href = renderer.domElement.toDataURL('image/png');
+    link.click();
+    statusEl.textContent = 'Capture PNG exportee';
+  });
+}
+
+// WebXR immersive-vr auto-detection for VR headsets (Quest 3 / PCVR / Vision Pro)
+if (btnVr && navigator.xr && typeof navigator.xr.isSessionSupported === 'function') {
+  navigator.xr.isSessionSupported('immersive-vr').then((supported) => {
+    if (!supported) return;
+    btnVr.disabled = false;
+    btnVr.title = 'Lancer l immersion 360° WebXR VR';
+    let currentXrSession = null;
+    btnVr.addEventListener('click', async () => {
+      if (currentXrSession) {
+        await currentXrSession.end();
+        return;
+      }
+      try {
+        const session = await navigator.xr.requestSession('immersive-vr', {
+          optionalFeatures: ['local-floor', 'bounded-floor'],
+        });
+        currentXrSession = session;
+        btnVr.classList.add('active');
+        btnVr.textContent = 'Quitter VR';
+        session.addEventListener('end', () => {
+          currentXrSession = null;
+          btnVr.classList.remove('active');
+          btnVr.textContent = 'VR / WebXR';
+        });
+        await renderer.xr.setSession(session);
+      } catch (err) {
+        console.warn('WebXR session start failed:', err);
+      }
+    });
+  }).catch(() => {});
+}
 
 document.querySelectorAll('[data-mood]').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -751,30 +1015,68 @@ window.addEventListener('resize', () => {
 applyMood('day');
 loadZone(zoneSelect.value);
 
-function animate() {
-  requestAnimationFrame(animate);
-
-  if (animTargetPos && animTargetLook) {
-    camera.position.lerp(animTargetPos, 0.065);
-    controls.target.lerp(animTargetLook, 0.065);
-    if (camera.position.distanceTo(animTargetPos) < 0.35) {
-      animTargetPos = null;
-      animTargetLook = null;
-    }
+function stepWalk360(dt) {
+  if (autoPan360 && !isDragging360) {
+    walkYaw -= 0.22 * dt;
   }
+  camera.rotation.set(walkPitch, walkYaw, 0, 'YXZ');
 
-  controls.update();
+  const speed = (keysPressed.has('shift') ? 22.0 : 6.5) * dt;
+  camera.getWorldDirection(_fwdVec);
+  _fwdVec.y = 0;
+  if (_fwdVec.lengthSq() > 1e-6) _fwdVec.normalize();
+  _rightVec.crossVectors(_fwdVec, camera.up).normalize();
+
+  if (keysPressed.has('w') || keysPressed.has('z') || keysPressed.has('arrowup')) {
+    camera.position.addScaledVector(_fwdVec, speed);
+  }
+  if (keysPressed.has('s') || keysPressed.has('arrowdown')) {
+    camera.position.addScaledVector(_fwdVec, -speed);
+  }
+  if (keysPressed.has('d') || keysPressed.has('arrowright')) {
+    camera.position.addScaledVector(_rightVec, speed);
+  }
+  if (keysPressed.has('a') || keysPressed.has('q') || keysPressed.has('arrowleft')) {
+    camera.position.addScaledVector(_rightVec, -speed);
+  }
+  if (keysPressed.has('e') || keysPressed.has(' ')) {
+    camera.position.y += speed * 0.7;
+  }
+  if (keysPressed.has('c')) {
+    camera.position.y = Math.max(1.2, camera.position.y - speed * 0.7);
+  }
+}
+
+function animate() {
+  const dt = Math.min(_clock.getDelta(), 0.1);
+
+  if (navMode === 'walk360') {
+    stepWalk360(dt);
+  } else {
+    if (animTargetPos && animTargetLook) {
+      camera.position.lerp(animTargetPos, 0.065);
+      controls.target.lerp(animTargetLook, 0.065);
+      if (camera.position.distanceTo(animTargetPos) < 0.35) {
+        animTargetPos = null;
+        animTargetLook = null;
+      }
+    }
+    controls.update();
+  }
 
   if (dynoState.camPos) {
     dynoState.camPos.value.copy(camera.position);
   }
 
   if (sparkRenderer && dofEnabled) {
-    const focusDist = Math.max(1.5, camera.position.distanceTo(controls.target));
+    const focusDist = navMode === 'walk360'
+      ? 18.0
+      : Math.max(1.5, camera.position.distanceTo(controls.target));
     sparkRenderer.focalDistance = focusDist;
     sparkRenderer.apertureAngle = 0.0045;
   }
 
+  updateCompassTelemetry();
   renderer.render(scene, camera);
 }
-animate();
+renderer.setAnimationLoop(animate);

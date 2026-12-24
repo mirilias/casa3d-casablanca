@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "casa3d"
-version = "1.0.0"
-description = "Pipeline 2026 HYPER-REAL de reconstruction 3D de Casablanca (Maarif & Anfa) en Gaussian Splatting (hloc + COLMAP 4.2 + 3DGUT/3DGRUT + PPISP + DA3 + Difix3D+ + Spark 2.4)"
+version = "1.1.0"
+description = "Pipeline 2026 ONLINE-MAX de reconstruction 3D hyper-realiste 360° de Casablanca (Maarif & Anfa) : SeedVR2 + KartaView + hloc + COLMAP 4.2 + Solar Core + LPIPS/Edge Finisher + 3DGUT/3DGRUT + Difix3D+/Cosmos Fixer + Spark 2.4"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []

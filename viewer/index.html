@@ -50,6 +50,17 @@
       font-family: ui-monospace, SFMono-Regular, monospace; color: var(--muted); z-index: 10;
     }
     .telemetry strong { color: var(--text); }
+    .hud.hidden { transform: translateX(-360px); opacity: 0; pointer-events: none; }
+    .hud { transition: transform 0.25s ease, opacity 0.25s ease; }
+    .hud-restore {
+      position: fixed; top: 16px; left: 16px; z-index: 12; width: auto; padding: 8px 12px;
+      background: var(--panel); backdrop-filter: blur(12px); border: 1px solid var(--border);
+      border-radius: 10px; display: none;
+    }
+    .hud-restore.visible { display: inline-flex; align-items: center; gap: 6px; }
+    .slider-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--muted); }
+    .slider-row input[type="range"] { flex: 1; accent-color: var(--accent); cursor: pointer; }
+    .hint { font-size: 11px; color: var(--muted); margin-top: 6px; line-height: 1.35; }
     .badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 600; background: rgba(56, 189, 248, 0.18); color: #7dd3fc; margin-bottom: 6px; }
   </style>
   <script type="importmap">
@@ -64,17 +75,38 @@
 </head>
 <body>
   <div id="canvas-host"></div>
+  <button id="restore-hud" class="hud-restore" title="Afficher l'interface (H)">☰ Interface (H)</button>
 
-  <aside class="hud">
-    <span class="badge">SPARK 2.4 RAD/SPZ v4 + CINEMA SKY</span>
-    <h1>Casa3D Viewer</h1>
-    <p class="sub">Exploration temps reel 3DGS (.rad LoD / .spz v4 / .sog / .ply) + ciel physique Casablanca Atlantique &amp; couches hybrides PBR.</p>
+  <aside class="hud" id="hud-panel">
+    <span class="badge">SPARK 2.4 · 360° IMMERSIF · ONLINE-MAX</span>
+    <h1>Casa3D Viewer 360°</h1>
+    <p class="sub">Exploration volumetrique 6-DoF &amp; 360° temps reel (.rad LoD / .spz v4 / .sog / .ply) + ciel Atlantique &amp; PBR hybride.</p>
 
     <label class="label" for="zone-select">Boulevard / Zone</label>
     <select id="zone-select">
       <option value="twin_center_massira">Twin Center -> Bd Al Massira Al Khadra (Maarif)</option>
       <option value="casa_anfa_cfc">Casa Anfa / CFC -> Anfa Park</option>
     </select>
+
+    <div class="section">
+      <span class="label">Navigation 360° &amp; Immersion</span>
+      <div class="grid-3">
+        <button data-nav="orbit" class="active">Orbite 3D</button>
+        <button data-nav="walk360">360° Pieton</button>
+        <button id="toggle-autopan">Auto 360°</button>
+      </div>
+      <div class="grid-3" style="margin-top: 6px;">
+        <button id="toggle-sharp360" class="active" title="Maintient la nettete maximale derriere la camera lors des rotations 360°">Net 360°</button>
+        <button id="toggle-fullscreen">Plein Ecran</button>
+        <button id="toggle-hud" title="Touche H">Masquer (H)</button>
+      </div>
+      <div class="slider-row">
+        <span>FOV</span>
+        <input id="fov-slider" type="range" min="32" max="82" value="54" />
+        <strong id="fov-value">54°</strong>
+      </div>
+      <p class="hint" id="nav-hint">Orbite: clic gauche tourner, droit deplacer, molette zoom. Mode 360° Pieton: glisser 360° + ZQSD/WASD/Fleches (Shift accelerer).</p>
+    </div>
 
     <div class="section">
       <span class="label">Cameras Cinematiques</span>
@@ -98,6 +130,10 @@
         <button id="toggle-haze" class="active">Brume Cotiere</button>
         <button id="toggle-hybrid">PBR Sol/Verre</button>
       </div>
+      <div class="grid-2" style="margin-top: 6px;">
+        <button id="btn-snapshot">Capture PNG 4K</button>
+        <button id="btn-vr" disabled title="Casque WebXR detecte automatiquement">VR / WebXR</button>
+      </div>
     </div>
 
     <div class="section">
@@ -114,7 +150,7 @@
   </aside>
 
   <div class="telemetry" id="telemetry">
-    Statut: <strong id="status-text">Initialisation...</strong> | Mode: <strong id="mode-text">OSM 3D Prior</strong>
+    Statut: <strong id="status-text">Initialisation...</strong> | Mode: <strong id="mode-text">OSM 3D Prior</strong> | <strong id="compass-text">Cap 000° N · Alt 24.0m</strong>
   </div>
 
   <script type="module" src="./viewer.js"></script>

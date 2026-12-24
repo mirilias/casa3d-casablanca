@@ -52,6 +52,8 @@ class YouTubeSource:
     segments: list[str]
     fps_extract: float = 2.0
     weight: float = 1.0
+    photometric_role: str = "support"  # hero_core | drone_core | support
+    rgb_loss_weight: float = 1.0
     notes: str = ""
 
 
@@ -66,19 +68,25 @@ class CameraPreset:
 
 @dataclass
 class PipelineParams:
-    quality_profile: str = "standard"  # standard | ultra
+    quality_profile: str = "standard"  # standard | ultra | max
     max_image_width_px: int = 1920
     target_max_frames: int = 1800
     min_sharpness_laplacian: float = 65.0
     enable_mapillary_stills: bool = True
     enable_wikimedia_stills: bool = True
+    enable_kartaview_stills: bool = True
     mapillary_min_megapixels: float = 4.0
+    enable_seedvr2_restore: bool = False
+    seedvr2_model: str = "seedvr2_ema_3b_fp16.safetensors"
+    seedvr2_blend_alpha: float = 0.72
+    seedvr2_batch_size: int = 13
+    seedvr2_temporal_overlap: int = 3
     dynamic_mask_prompts: list[str] = field(default_factory=list)
     mask_dilation_px: int = 14
     sfm_backend: str = "colmap_global"  # colmap_global | glomap | colmap_incremental
     feature_matcher: str = "hloc_aliked_lightglue"
     pose_init_model: str = "vggt"
-    trainer_backend: str = "gsplat"  # gsplat | 3dgrut
+    trainer_backend: str = "gsplat"  # gsplat | 3dgrut | 3dgrt
     gsplat_strategy: str = "mcmc"
     gsplat_max_splats: int = 3_500_000
     gsplat_steps: int = 30_000
@@ -87,10 +95,17 @@ class PipelineParams:
     enable_depth_loss: bool = True
     enable_da3_depth: bool = True
     enable_sky_alpha_loss: bool = True
+    enable_solar_photometric_core: bool = True
+    enable_lpips_edge_finisher: bool = True
+    lpips_loss_lambda: float = 0.05
+    edge_loss_lambda: float = 0.03
+    finisher_start_frac: float = 0.72
     coarse_to_fine: bool = True
     difix_passes: int = 2
     difix_novel_views: int = 48
     difix_model: str = "nvidia/difix_ref"
+    enable_360_difix_sweeps: bool = True
+    enable_cosmos_fixer_final_pass: bool = False
     export_formats: list[str] = field(default_factory=lambda: ["ply", "spz", "rad", "3dtiles"])
 
 
@@ -114,11 +129,25 @@ class ZoneConfig:
         if not self.youtube_sources:
             raise ValueError(f"Zone '{self.zone_id}' has no youtube_sources configured.")
         valid_modalities = {"walking", "driving", "cycling", "drone", "field_360"}
+        valid_roles = {"hero_core", "drone_core", "support"}
         for src in self.youtube_sources:
             if src.modality not in valid_modalities:
                 raise ValueError(f"Unsupported modality '{src.modality}' in source '{src.id}'")
             if src.fps_extract <= 0:
                 raise ValueError(f"fps_extract must be positive in source '{src.id}'")
+            if src.photometric_role not in valid_roles:
+                raise ValueError(f"Unsupported photometric_role '{src.photometric_role}' in source '{src.id}'")
+            if src.rgb_loss_weight <= 0.0:
+                raise ValueError(f"rgb_loss_weight must be positive in source '{src.id}'")
+        valid_profiles = {"standard", "ultra", "max"}
+        if self.pipeline.quality_profile not in valid_profiles:
+            raise ValueError(
+                f"Unsupported quality_profile '{self.pipeline.quality_profile}'. Choose from: {', '.join(sorted(valid_profiles))}"
+            )
+        if not (0.0 <= self.pipeline.seedvr2_blend_alpha <= 1.0):
+            raise ValueError("seedvr2_blend_alpha must be in [0.0, 1.0].")
+        if not (0.0 <= self.pipeline.finisher_start_frac <= 1.0):
+            raise ValueError("finisher_start_frac must be in [0.0, 1.0].")
         valid_sfm = {"colmap_global", "glomap", "colmap_incremental", "colmap"}
         if self.pipeline.sfm_backend not in valid_sfm:
             raise ValueError(

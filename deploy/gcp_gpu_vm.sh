@@ -122,13 +122,13 @@ elif [ "$PROVISIONING_MODEL" = "FLEX_START" ]; then
   fi
 fi
 
-echo ">>> Creation de la VM GPU '$VM_NAME' ($MACHINE_TYPE, disque=${BOOT_DISK_TYPE}/450GB, mode=${PROVISIONING_MODEL:-STANDARD}) dans $GCP_ZONE (projet: $PROJECT_ID)"
+echo ">>> Creation de la VM GPU '$VM_NAME' ($MACHINE_TYPE, disque=${BOOT_DISK_TYPE}/700GB, mode=${PROVISIONING_MODEL:-STANDARD}) dans $GCP_ZONE (projet: $PROJECT_ID)"
 gcloud compute instances create "$VM_NAME" \
   --project="$PROJECT_ID" \
   --zone="$GCP_ZONE" \
   --machine-type="$MACHINE_TYPE" \
   --maintenance-policy=TERMINATE \
-  --boot-disk-size=450GB \
+  --boot-disk-size=700GB \
   --boot-disk-type="$BOOT_DISK_TYPE" \
   --image-family=pytorch-2-9-cu129-ubuntu-2404-nvidia-580 \
   --image-project=deeplearning-platform-release \
@@ -136,11 +136,11 @@ gcloud compute instances create "$VM_NAME" \
   "${PROV_FLAGS[@]}"
 
 echo ""
-echo ">>> Connexion SSH et lancement du pipeline Casablanca :"
+echo ">>> Connexion SSH et lancement du pipeline Casablanca (v1.1.0 ONLINE-MAX) :"
 echo "    gcloud compute ssh $VM_NAME --project=$PROJECT_ID --zone=$GCP_ZONE"
 echo "    git clone https://github.com/mirilias/casa3d-casablanca.git && cd casa3d-casablanca"
 echo "    bash deploy/cloud_bootstrap.sh twin_center_massira"
-echo "    casa3d run --zone twin_center_massira --live"
+echo "    casa3d run --zone twin_center_massira --quality max --live"
 echo ""
 echo ">>> Sauvegarde GCS recommandee (avec --scopes=storage-rw) avant arret/suppression :"
 echo "    gcloud storage cp -r runs/twin_center_massira/06_export gs://<VOTRE_BUCKET>/casa3d/"

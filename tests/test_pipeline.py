@@ -28,6 +28,7 @@ from casa3d.geo import (
     wgs84_to_enu,
 )
 from casa3d.stages.s01_video_ingest import (
+    build_kartaview_v2_query_url,
     build_mapillary_v4_query_url,
     build_wikimedia_geosearch_url,
     compute_image_metrics,
@@ -36,8 +37,13 @@ from casa3d.stages.s01_video_ingest import (
 )
 from casa3d.stages.s02_dynamic_mask import run_dynamic_mask
 from casa3d.stages.s03_pose_align import run_pose_align
+from casa3d.stages.s03b_seedvr2_restore import (
+    blend_images_conservative,
+    normalize_seedvr2_batch_size,
+    run_seedvr2_restore,
+)
 from casa3d.stages.s04_train_3dgut import build_gsplat_command, run_train_3dgut
-from casa3d.stages.s05_difix_refine import run_difix_refine
+from casa3d.stages.s05_difix_refine import generate_novel_refinement_cameras, run_difix_refine
 from casa3d.stages.s06_export_tiles import resolve_input_ply, run_export_tiles
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -77,7 +83,7 @@ def _camera_center_from_colmap(
 
 class TestCasa3DPipeline(unittest.TestCase):
     def test_version_and_curated_casablanca_zones(self) -> None:
-        self.assertEqual(casa3d.__version__, "1.0.0")
+        self.assertEqual(casa3d.__version__, "1.1.0")
 
         zones = list_zones()
         ids = {z.zone_id for z in zones}
@@ -85,17 +91,28 @@ class TestCasa3DPipeline(unittest.TestCase):
         self.assertIn("casa_anfa_cfc", ids)
 
         twin = load_zone_config("twin_center_massira")
-        # 16 coherent post-renovation 2025-2026 sources (3 pre-renovation conflicts removed)
-        self.assertGreaterEqual(len(twin.youtube_sources), 15)
+        # 16 coherent post-renovation 2025-2026 sources (5 Solar Hero Core + 3 Drone Core + 8 Support)
         self.assertEqual(len(twin.youtube_sources), 16)
         modalities = {s.modality for s in twin.youtube_sources}
         self.assertTrue({"walking", "driving", "drone"}.issubset(modalities))
+        hero_sources = [s for s in twin.youtube_sources if s.photometric_role == "hero_core"]
+        support_sources = [s for s in twin.youtube_sources if s.photometric_role == "support"]
+        self.assertGreaterEqual(len(hero_sources), 4)
+        self.assertGreaterEqual(len(support_sources), 4)
+        self.assertTrue(all(s.rgb_loss_weight >= 1.3 for s in hero_sources))
+        self.assertTrue(all(s.rgb_loss_weight <= 0.5 for s in support_sources))
         self.assertEqual(twin.pipeline.quality_profile, "ultra")
         self.assertEqual(twin.pipeline.max_image_width_px, 3840)
         self.assertEqual(twin.pipeline.gsplat_max_splats, 6_500_000)
         self.assertEqual(twin.pipeline.gsplat_steps, 45_000)
         self.assertEqual(twin.pipeline.difix_passes, 3)
         self.assertEqual(twin.pipeline.difix_novel_views, 96)
+        self.assertTrue(twin.pipeline.enable_kartaview_stills)
+        self.assertTrue(twin.pipeline.enable_seedvr2_restore)
+        self.assertTrue(twin.pipeline.enable_solar_photometric_core)
+        self.assertTrue(twin.pipeline.enable_lpips_edge_finisher)
+        self.assertTrue(twin.pipeline.enable_360_difix_sweeps)
+        self.assertTrue(twin.pipeline.enable_cosmos_fixer_final_pass)
 
         cfc = load_zone_config("casa_anfa_cfc")
         self.assertIn("drone", {s.modality for s in cfc.youtube_sources})
@@ -111,6 +128,10 @@ class TestCasa3DPipeline(unittest.TestCase):
             self.assertTrue(z.pipeline.enable_da3_depth)
             self.assertTrue(z.pipeline.enable_sky_alpha_loss)
             self.assertTrue(z.pipeline.coarse_to_fine)
+            self.assertTrue(z.pipeline.enable_kartaview_stills)
+            self.assertTrue(z.pipeline.enable_solar_photometric_core)
+            self.assertTrue(z.pipeline.enable_lpips_edge_finisher)
+            self.assertTrue(z.pipeline.enable_360_difix_sweeps)
 
     def test_wgs84_enu_distances_casablanca(self) -> None:
         twin = load_zone_config("twin_center_massira")
@@ -707,7 +728,7 @@ class TestCasa3DPipeline(unittest.TestCase):
                 )
             self.assertEqual(rc, 0)
 
-            # Verify all 7 stage outputs exist and match v1.0.0 cross-stage contracts
+            # Verify all 8 stage outputs (00 -> 03 -> 03b SeedVR2 -> 04 -> 05 -> 06) match v1.1.0 contracts
             self.assertTrue((work / "00_osm_prior" / "massing_enu.obj").is_file())
             self.assertTrue((work / "00_osm_prior" / "buildings.geojson").is_file())
             self.assertTrue((work / "01_ingest" / "harvest_4k.sh").is_file())
@@ -718,6 +739,9 @@ class TestCasa3DPipeline(unittest.TestCase):
             self.assertTrue((work / "03_poses" / "geo_transform.json").is_file())
             geo_tf = json.loads((work / "03_poses" / "geo_transform.json").read_text(encoding="utf-8"))
             self.assertAlmostEqual(geo_tf["scale"], 50.0, places=3)
+            self.assertTrue((work / "03b_restored_images" / "run_seedvr2.sh").is_file())
+            self.assertTrue((work / "03b_restored_images" / "seedvr2_worker.py").is_file())
+            self.assertTrue((work / "03b_restored_images" / "restore_manifest.json").is_file())
             self.assertTrue((work / "04_splats" / "train_3dgut.sh").is_file())
             self.assertTrue((work / "04_splats" / "latest_splat.json").is_file())
             self.assertTrue((work / "05_difix_refine" / "novel_trajectories.json").is_file())
@@ -729,6 +753,175 @@ class TestCasa3DPipeline(unittest.TestCase):
                 "KHR_gaussian_splatting",
                 tileset["extensions"]["3DTILES_content_gltf"]["extensionsUsed"],
             )
+
+    def test_v110_kartaview_and_stage3b_seedvr2_restore(self) -> None:
+        twin = load_zone_config("twin_center_massira")
+
+        kv_url = build_kartaview_v2_query_url(twin)
+        self.assertIn("api.kartaview.org/2.0/photo/", kv_url)
+        self.assertIn("projection=PLANE", kv_url)
+        self.assertIn("join=sequence", kv_url)
+
+        # Causal 3D-VAE 4n+1 batch size clamping
+        self.assertEqual(normalize_seedvr2_batch_size(13, 3), 1)
+        self.assertEqual(normalize_seedvr2_batch_size(13, 7), 5)
+        self.assertEqual(normalize_seedvr2_batch_size(14, 50), 13)
+        self.assertEqual(normalize_seedvr2_batch_size(13, 50), 13)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "v110_s3b"
+            # Verify conservative blend preserves exact original (W, H) even when restored PNG was rounded/padded
+            orig_p = Path(tmp) / "orig.png"
+            rest_p = Path(tmp) / "restored.png"
+            out_p = Path(tmp) / "blended.png"
+            Image.new("RGB", (100, 62), (100, 100, 100)).save(orig_p)
+            Image.new("RGB", (112, 64), (200, 200, 200)).save(rest_p)
+            size_out = blend_images_conservative(orig_p, rest_p, out_p, alpha=0.72)
+            self.assertEqual(size_out, (100, 62))
+            with Image.open(out_p) as im_b:
+                self.assertEqual(im_b.size, (100, 62))
+                px = im_b.getpixel((50, 30))
+                self.assertAlmostEqual(px[0], 172, delta=2)
+
+            # Verify Stage 1 harvest script wires KartaView URL + sizeprefix replacement
+            ing = run_video_ingest(twin, work, dry_run=True)
+            self.assertIn("api.kartaview.org/2.0/photo/", ing["kartaview_v2_url"])
+            harvest_sh = (work / "01_ingest" / "harvest_4k.sh").read_text(encoding="utf-8")
+            self.assertIn("--kartaview-url", harvest_sh)
+            stills_py = (work / "01_ingest" / "harvest_stills.py").read_text(encoding="utf-8")
+            self.assertIn("[[sizeprefix]]", stills_py)
+            py_compile.compile(str(work / "01_ingest" / "harvest_stills.py"), doraise=True)
+
+            # Verify Stage 3.5 SeedVR2 CLI command in --quality max
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli_main(
+                    ["restore", "--zone", "twin_center_massira", "--workdir", str(work), "--quality", "max"]
+                )
+            self.assertEqual(rc, 0)
+            rep = json.loads(buf.getvalue())
+            self.assertTrue(rep["enabled"])
+            self.assertEqual(rep["dit_model"], "seedvr2_ema_7b_fp16.safetensors")
+            self.assertTrue(rep["preserves_sfm_geometry"])
+            self.assertTrue(rep["preserves_hd_stills_untouched"])
+
+            worker_py = work / "03b_restored_images" / "seedvr2_worker.py"
+            launch_sh = work / "03b_restored_images" / "run_seedvr2.sh"
+            py_compile.compile(str(worker_py), doraise=True)
+            worker_src = worker_py.read_text(encoding="utf-8")
+            self.assertIn("--vae_encode_tiled", worker_src)
+            self.assertIn("--vae_decode_tiled", worker_src)
+            self.assertIn("--color_correction", worker_src)
+            self.assertIn("inference_cli.py", worker_src)
+            sh_src = launch_sh.read_text(encoding="utf-8")
+            self.assertIn("/opt/seedvr2_venv/bin/python", sh_src)
+            self.assertIn("seedvr2_ema_7b_fp16.safetensors", sh_src)
+            self.assertIn("--color-correction wavelet", sh_src)
+
+    def test_v110_solar_core_lpips_edge_finisher_and_quality_max(self) -> None:
+        twin = load_zone_config("twin_center_massira")
+        _apply_quality_override(twin, "max")
+        self.assertEqual(twin.pipeline.quality_profile, "max")
+        self.assertEqual(twin.pipeline.gsplat_max_splats, 10_000_000)
+        self.assertEqual(twin.pipeline.gsplat_steps, 60_000)
+        self.assertEqual(twin.pipeline.difix_passes, 4)
+        self.assertEqual(twin.pipeline.difix_novel_views, 128)
+        self.assertEqual(twin.pipeline.seedvr2_model, "seedvr2_ema_7b_fp16.safetensors")
+        self.assertTrue(twin.pipeline.enable_cosmos_fixer_final_pass)
+
+        # Estimator VRAM & SeedVR2 timing contract for --quality max
+        est_g4 = estimate_build(zone=twin, gpu_key="gcp_g4", quality_profile="max")
+        est_h100 = estimate_build(zone=twin, gpu_key="h100", quality_profile="max")
+        est_l40s = estimate_build(zone=twin, gpu_key="l40s", quality_profile="max")
+        self.assertEqual(est_g4.estimated_splats, 10_000_000)
+        self.assertEqual(est_g4.training_steps, 60_000)
+        self.assertGreater(est_g4.stage_minutes["s03b_seedvr2_restore"], 0.0)
+        self.assertTrue(est_g4.fits_single_gpu)
+        self.assertTrue(est_h100.fits_single_gpu)
+        self.assertFalse(est_l40s.fits_single_gpu)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "v110_max"
+            rep = run_train_3dgut(twin, work, dry_run=True)
+            self.assertTrue(rep["features"]["solar_photometric_core"])
+            self.assertTrue(rep["features"]["late_stage_lpips_edge_finisher"])
+            self.assertTrue(rep["features"]["seedvr2_restored_images_preferred"])
+
+            cmd_str = rep["cli_preview"]
+            self.assertIn("--solar_photometric_core", cmd_str)
+            self.assertIn("--lpips_loss_lambda", cmd_str)
+            self.assertIn("--edge_loss_lambda", cmd_str)
+            self.assertIn("--finisher_start_step 43200", cmd_str)
+            self.assertIn("--lpips_patch_size 512", cmd_str)
+
+            weights = json.loads((work / "04_splats" / "camera_group_weights.json").read_text(encoding="utf-8"))
+            self.assertTrue(weights["solar_photometric_core"])
+            self.assertAlmostEqual(weights["stills_rgb_loss_weight"], 1.45, places=2)
+            self.assertEqual(weights["camera_groups"]["cam_walk_twin_massira_oct26"]["photometric_role"], "hero_core")
+            self.assertGreaterEqual(weights["camera_groups"]["cam_walk_twin_massira_oct26"]["rgb_loss_weight"], 1.4)
+            self.assertEqual(weights["camera_groups"]["cam_drive_massira_2025"]["photometric_role"], "support")
+            self.assertLessEqual(weights["camera_groups"]["cam_drive_massira_2025"]["rgb_loss_weight"], 0.5)
+
+            patch_src = (work / "04_splats" / "patch_gsplat_casa3d.py").read_text(encoding="utf-8")
+            self.assertIn("_casa3d_sobel_edge_loss", patch_src)
+            self.assertIn("self.lpips.net(", patch_src)
+            self.assertNotIn("self.lpips(_pc", patch_src)
+            self.assertIn('data["rgb_weight"]', patch_src)
+
+            train_sh = (work / "04_splats" / "train_3dgut.sh").read_text(encoding="utf-8")
+            rt_sh = (work / "04_splats" / "train_3dgrut_rt.sh").read_text(encoding="utf-8")
+            self.assertIn("03b_restored_images/images", train_sh)
+            self.assertIn("03b_restored_images/images", rt_sh)
+
+    def test_v110_stage5_360_sweeps_cosmos_fixer_and_360_viewer_deploy(self) -> None:
+        twin = load_zone_config("twin_center_massira")
+        cams = generate_novel_refinement_cameras(twin, num_views=96, enable_360_sweeps=True)
+        pano_views = [v for v in cams if v.get("ring") == "pano_360_sweep"]
+        self.assertEqual(len(pano_views), 32)
+        headings = {v["yaw_deg"] for v in pano_views}
+        self.assertEqual(headings, {0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "v110_s5"
+            rep = run_difix_refine(twin, work, dry_run=True)
+            self.assertTrue(rep["enable_360_sweeps"])
+            self.assertEqual(rep["pano_360_views"], 32)
+            self.assertTrue(rep["cosmos_fixer_final_pass_enabled"])
+
+            loop_sh = (work / "05_difix_refine" / "run_difix3d_loop.sh").read_text(encoding="utf-8")
+            self.assertIn("ENABLE_COSMOS_FIXER", loop_sh)
+            self.assertIn("inference_pretrained_model.py", loop_sh)
+            self.assertIn("pretrained_fixer.pkl", loop_sh)
+            self.assertIn("--edge-loss-lambda 0.025", loop_sh)
+
+            worker_py = work / "05_difix_refine" / "difix3d_worker.py"
+            py_compile.compile(str(worker_py), doraise=True)
+            self.assertIn("_sobel_l1", worker_py.read_text(encoding="utf-8"))
+
+        # Verify 360° immersive web viewer & SeedVR2 isolated venv in deploy scripts
+        index_html = (REPO_ROOT / "viewer" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('data-nav="walk360"', index_html)
+        self.assertIn("toggle-autopan", index_html)
+        self.assertIn("toggle-sharp360", index_html)
+        self.assertIn("fov-slider", index_html)
+        self.assertIn("btn-vr", index_html)
+        self.assertIn("compass-text", index_html)
+
+        viewer_js = (REPO_ROOT / "viewer" / "viewer.js").read_text(encoding="utf-8")
+        self.assertIn("stepWalk360", viewer_js)
+        self.assertIn("behindFoveate: 0.65", viewer_js)
+        self.assertIn("renderer.setAnimationLoop(animate)", viewer_js)
+        self.assertIn("immersive-vr", viewer_js)
+        self.assertIn("updateCompassTelemetry", viewer_js)
+
+        dockerfile = (REPO_ROOT / "deploy" / "Dockerfile").read_text(encoding="utf-8")
+        bootstrap = (REPO_ROOT / "deploy" / "cloud_bootstrap.sh").read_text(encoding="utf-8")
+        gcp_sh = (REPO_ROOT / "deploy" / "gcp_gpu_vm.sh").read_text(encoding="utf-8")
+        self.assertIn("/opt/seedvr2_venv", dockerfile)
+        self.assertIn("/opt/SeedVR2", dockerfile)
+        self.assertIn("/opt/seedvr2_venv", bootstrap)
+        self.assertIn("SEEDVR2_PYTHON=/opt/seedvr2_venv/bin/python", bootstrap)
+        self.assertIn("700GB", gcp_sh)
 
 
 if __name__ == "__main__":
