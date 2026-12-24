@@ -979,6 +979,8 @@ class TestCasa3DPipeline(unittest.TestCase):
             self.assertIn("CameraMode.PER_FOLDER", bridge_src)
             self.assertIn("CameraMode.PER_IMAGE", bridge_src)
             self.assertIn("inspect.signature(import_features)", bridge_src)
+            self.assertIn("features=feat_h5,", bridge_src)
+            self.assertIn('matches=work_dir / "matches_lightglue.h5"', bridge_src)
 
             sfm_sh = (work / "03_poses" / "run_sfm_glomap.sh").read_text(encoding="utf-8")
             self.assertIn("ALIGNED_TO_Z_UP=0", sfm_sh)

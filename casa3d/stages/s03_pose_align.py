@@ -398,7 +398,10 @@ def main() -> None:
     print(f"[hloc] Extracted {feat_key} features; filtered {dropped} masked dynamic/sky keypoints.")
 
     matches_h5 = match_features.main(
-        match_features.confs[match_key], pairs_all_path, feat_h5, work_dir / "matches_lightglue.h5"
+        match_features.confs[match_key],
+        pairs_all_path,
+        features=feat_h5,
+        matches=work_dir / "matches_lightglue.h5",
     )
 
     # 4. RoMa v2 dense air-to-ground bridge on top street<->drone pairs
