@@ -476,8 +476,10 @@ def apply_sim3_to_colmap_sparse(
 ) -> dict[str, Any]:
     """Apply a metric Sim(3) transform directly to a COLMAP sparse model (.bin or .txt).
 
-    Transforms every registered camera pose (images.bin/txt) and 3D point (points3D.bin/txt)
-    into Casablanca ENU Z-up meters while preserving cameras.bin/txt and 2D/3D track links.
+    When ``pycolmap`` is available (GPU VM / COLMAP 4.x), uses ``pycolmap.Reconstruction.transform``
+    so COLMAP 4.2+ ``frames.bin`` and ``rigs.bin`` stay atomically synchronized with ``images.bin``
+    and ``points3D.bin``. Otherwise falls back to exact pure-Python binary/text rewriting and
+    removes any stale COLMAP 4.x ``frames.bin``/``rigs.bin`` sidecars that would desync poses.
     """
     src = Path(sparse_dir)
     dst = Path(output_dir) if output_dir is not None else src
@@ -490,12 +492,43 @@ def apply_sim3_to_colmap_sparse(
             f"No COLMAP sparse model (.bin or .txt) found in {src}"
         )
 
+    # Prefer native COLMAP 4.x pycolmap.Reconstruction.transform when installed so frames.bin/rigs.bin stay aligned
+    try:
+        import numpy as np  # type: ignore
+        import pycolmap  # type: ignore
+
+        rec = pycolmap.Reconstruction(str(src))
+        mat34 = np.asarray(sim3.to_matrix_4x4(), dtype=np.float64)[:3, :4]
+        rec.transform(pycolmap.Sim3d(mat34))
+        if is_bin:
+            rec.write_binary(str(dst))
+            fmt = "bin_pycolmap"
+        else:
+            rec.write_text(str(dst))
+            fmt = "txt_pycolmap"
+        return {
+            "format": fmt,
+            "source_dir": str(src),
+            "output_dir": str(dst),
+            "images_transformed": int(rec.num_reg_images()),
+            "points3d_transformed": int(rec.num_points3D()),
+            "scale": sim3.scale,
+            "coordinate_frame": "enu_z_up",
+        }
+    except ImportError:
+        pass
+
     images_transformed = 0
     points_transformed = 0
 
     if is_bin:
         if (src / "cameras.bin").is_file() and src.resolve() != dst.resolve():
             shutil.copy2(src / "cameras.bin", dst / "cameras.bin")
+        # Remove stale COLMAP 4.x frames.bin/rigs.bin when rewriting legacy images.bin without pycolmap
+        for sidecar in ("frames.bin", "rigs.bin"):
+            sc_path = dst / sidecar
+            if sc_path.is_file():
+                sc_path.unlink()
 
         # 1. Transform images.bin
         raw_img = (src / "images.bin").read_bytes()
@@ -557,6 +590,10 @@ def apply_sim3_to_colmap_sparse(
     else:
         if (src / "cameras.txt").is_file() and src.resolve() != dst.resolve():
             shutil.copy2(src / "cameras.txt", dst / "cameras.txt")
+        for sidecar in ("frames.txt", "rigs.txt"):
+            sc_path = dst / sidecar
+            if sc_path.is_file():
+                sc_path.unlink()
 
         # 1. Transform images.txt (header lines alternate with 2D-point lines)
         img_lines = (src / "images.txt").read_text(encoding="utf-8").splitlines()
@@ -630,7 +667,7 @@ def fetch_osm_overpass(zone: ZoneConfig, timeout_s: int = 20) -> dict[str, Any] 
     req = urllib.request.Request(
         "https://overpass-api.de/api/interpreter",
         data=urllib.parse.urlencode({"data": query}).encode("utf-8"),
-        headers={"User-Agent": "Casa3D-Pipeline/0.3 (https://github.com/casa3d-pipeline; Casablanca 3DGS Research)"},
+        headers={"User-Agent": "Casa3D-Pipeline/1.1 (https://github.com/mirilias/casa3d-casablanca; Casablanca 3DGS Research)"},
     )
     try:
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:

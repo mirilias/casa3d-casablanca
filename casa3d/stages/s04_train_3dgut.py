@@ -335,6 +335,10 @@ def _patch_simple_trainer(src: str) -> str:
         '            self.splats = self.scene.splats\n'
         '            self.stage = Stage()\n'
         '            self.stage.add_scene(self.scene, self.rasterize_splats)\n'
+        '            if isinstance(self.cfg.strategy, DefaultStrategy):\n'
+        '                self.strategy_state = self.cfg.strategy.initialize_state(scene_scale=self.scene_scale)\n'
+        '            elif isinstance(self.cfg.strategy, MCMCStrategy):\n'
+        '                self.strategy_state = self.cfg.strategy.initialize_state()\n'
         '            if self.post_processing_module is not None and "post_processing" in ckpt_data:\n'
         '                try:\n'
         '                    self.post_processing_module.load_state_dict(ckpt_data["post_processing"], strict=False)\n'
@@ -1173,6 +1177,12 @@ if [ -d "$RESTORED_IMAGES" ] && [ -n "$(find "$RESTORED_IMAGES" -type f \\( -nam
 else
   TRAIN_IMAGES="$RAW_INGEST_IMAGES"
   echo ">>> [Stage 4] Using Stage 1 curated images: $TRAIN_IMAGES"
+fi
+PREV_TARGET="$(readlink -f "{workdir / '03_poses' / 'images'}" 2>/dev/null || true)"
+NEW_TARGET="$(readlink -f "$TRAIN_IMAGES" 2>/dev/null || echo "$TRAIN_IMAGES")"
+if [ -n "$PREV_TARGET" ] && [ "$PREV_TARGET" != "$NEW_TARGET" ]; then
+  echo ">>> [Stage 4] Image source changed ($PREV_TARGET -> $NEW_TARGET); clearing stale images_2/images_4 cache"
+  rm -rf "{workdir / '03_poses' / 'images_2'}" "{workdir / '03_poses' / 'images_4'}"
 fi
 ln -sfn "$TRAIN_IMAGES" "{workdir / '03_poses' / 'images'}"
 if [ -d "{workdir / '02_masks' / 'dynamic_masks'}" ]; then

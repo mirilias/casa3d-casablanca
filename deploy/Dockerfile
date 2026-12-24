@@ -57,8 +57,16 @@ RUN git clone --depth 1 https://github.com/nerfstudio-project/gsplat.git /opt/gs
       -r /opt/gsplat/examples/requirements.txt
 
 # 6. Video harvesting, Grounded-SAM2, hloc/LightGlue, Depth Anything 3, splatreg, and 3dgsconverter (GitHub — not on PyPI)
+#    Explicitly include:
+#    - pycolmap>=4.2.0,<5 (matches COLMAP 4.2.1 rigs/frames DB schema & hloc@main pycolmap.Database)
+#    - hatchling + hatch-vcs (required by Depth-Anything-3 pyproject.toml under --no-build-isolation)
+#    - moviepy==1.0.3 + evo (imported at module top-level by depth_anything_3.api -> utils.export/pose_align)
+#    - hydra-core + iopath (required by facebookresearch/sam2)
+#    - yt-dlp[default] (bundles yt-dlp-ejs JS challenge solver for 2026 YouTube + Node 22)
 RUN pip3 install --break-system-packages \
-    yt-dlp opencv-python-headless pillow numpy scipy requests plyfile \
+    "yt-dlp[default]" opencv-python-headless pillow numpy scipy requests plyfile \
+    "pycolmap>=4.2.0,<5" "hatchling>=1.25" "hatch-vcs>=0.4" \
+    "hydra-core>=1.3.2" "iopath>=0.1.10" "moviepy==1.0.3" evo \
     "transformers>=4.46.0" accelerate timm huggingface_hub \
     kornia einops omegaconf safetensors h5py addict trimesh gdown plotly splatreg \
     git+https://github.com/francescofugazzi/3dgsconverter.git && \
@@ -112,6 +120,7 @@ ENV DIFIX_REPO=/opt/Difix3D
 ENV DIFIX_PYTHON=/opt/difix_venv/bin/python
 ENV SEEDVR2_REPO=/opt/SeedVR2
 ENV SEEDVR2_PYTHON=/opt/seedvr2_venv/bin/python
+ENV SEEDVR2_MODEL_DIR=/cache/huggingface/seedvr2
 
 ENTRYPOINT ["casa3d"]
 CMD ["zones"]

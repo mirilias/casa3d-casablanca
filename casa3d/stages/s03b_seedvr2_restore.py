@@ -117,7 +117,11 @@ def blend_exact(orig_path: Path, restored_path: Path, out_path: Path, alpha: flo
 
 def pack_frames_to_mp4(frames: list[Path], out_mp4: Path, fps: float = 24.0) -> tuple[int, int]:
     with Image.open(frames[0]) as im0:
-        w, h = im0.size
+        orig_w, orig_h = im0.size
+    # libx264 yuv420p requires strictly even dimensions; blend_exact restores exact original (W, H) pixels
+    w_even = max(2, (orig_w // 2) * 2)
+    h_even = max(2, (orig_h // 2) * 2)
+
     concat_txt = out_mp4.with_suffix(".concat.txt")
     lines = []
     dur = 1.0 / max(1.0, fps)
@@ -130,7 +134,8 @@ def pack_frames_to_mp4(frames: list[Path], out_mp4: Path, fps: float = 24.0) -> 
     lines.append(f"file '{last_esc}'")
     concat_txt.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
-    # Enforce uniform dimensions & visually lossless H.264 (CRF 1) universally readable by SeedVR2 OpenCV/PyAV
+    # Strict CFR 24fps + even dimensions + visually lossless H.264 (CRF 1) so OpenCV VideoCapture reads exact frame count
+    fps_str = f"{int(round(max(1.0, fps)))}"
     cmd = [
         "ffmpeg",
         "-y",
@@ -143,10 +148,12 @@ def pack_frames_to_mp4(frames: list[Path], out_mp4: Path, fps: float = 24.0) -> 
         "0",
         "-i",
         str(concat_txt),
-        "-vsync",
-        "vfr",
+        "-fps_mode",
+        "cfr",
+        "-r",
+        fps_str,
         "-vf",
-        f"scale={w}:{h}:flags=lanczos",
+        f"scale={w_even}:{h_even}:flags=lanczos",
         "-c:v",
         "libx264",
         "-crf",
@@ -159,7 +166,7 @@ def pack_frames_to_mp4(frames: list[Path], out_mp4: Path, fps: float = 24.0) -> 
     ]
     subprocess.run(cmd, check=True)
     concat_txt.unlink(missing_ok=True)
-    return (w, h)
+    return (orig_w, orig_h)
 
 
 def main() -> None:
@@ -169,6 +176,7 @@ def main() -> None:
     p.add_argument("--manifest-out", required=True)
     p.add_argument("--seedvr2-repo", default="/opt/SeedVR2")
     p.add_argument("--seedvr2-python", default="/opt/seedvr2_venv/bin/python")
+    p.add_argument("--model-dir", default="")
     p.add_argument("--dit-model", default="seedvr2_ema_3b_fp16.safetensors")
     p.add_argument("--blend-alpha", type=float, default=0.72)
     p.add_argument("--batch-size", type=int, default=13)
@@ -184,6 +192,11 @@ def main() -> None:
     dst_root.mkdir(parents=True, exist_ok=True)
     cli_py = Path(args.seedvr2_repo) / "inference_cli.py"
     py_bin = args.seedvr2_python if Path(args.seedvr2_python).is_file() else "python3"
+    model_dir = args.model_dir.strip() or os.environ.get("SEEDVR2_MODEL_DIR", "").strip()
+    if not model_dir:
+        hf_home = os.environ.get("HF_HOME", str(Path.home() / ".cache" / "huggingface"))
+        model_dir = str(Path(hf_home) / "seedvr2")
+    Path(model_dir).mkdir(parents=True, exist_ok=True)
 
     if not cli_py.is_file():
         raise FileNotFoundError(
@@ -245,6 +258,8 @@ def main() -> None:
                 str(raw_out_dir),
                 "--output_format",
                 "png",
+                "--model_dir",
+                model_dir,
                 "--dit_model",
                 args.dit_model,
                 "--resolution",
@@ -301,6 +316,7 @@ def main() -> None:
         "stage": "s03b_seedvr2_restore",
         "status": "completed",
         "dit_model": args.dit_model,
+        "model_dir": model_dir,
         "blend_alpha": args.blend_alpha,
         "color_correction": args.color_correction,
         "images_dir": str(dst_root),
@@ -333,6 +349,7 @@ WORKER="{worker_path}"
 MANIFEST_OUT="{manifest_path}"
 SEEDVR2_REPO="${{SEEDVR2_REPO:-/opt/SeedVR2}}"
 SEEDVR2_PYTHON="${{SEEDVR2_PYTHON:-/opt/seedvr2_venv/bin/python}}"
+SEEDVR2_MODEL_DIR="${{SEEDVR2_MODEL_DIR:-${{HF_HOME:-$HOME/.cache/huggingface}}/seedvr2}}"
 SEEDVR2_MODEL="${{SEEDVR2_MODEL:-{dit_model}}}"
 SEEDVR2_BLEND_ALPHA="${{SEEDVR2_BLEND_ALPHA:-{blend_alpha}}}"
 SEEDVR2_BATCH_SIZE="${{SEEDVR2_BATCH_SIZE:-{batch_size}}}"
@@ -351,6 +368,7 @@ fi
 if [ ! -x "$SEEDVR2_PYTHON" ]; then
   SEEDVR2_PYTHON="python3"
 fi
+mkdir -p "$SEEDVR2_MODEL_DIR"
 
 python3 "$WORKER" \\
   --src-images "$SRC_IMAGES" \\
@@ -358,6 +376,7 @@ python3 "$WORKER" \\
   --manifest-out "$MANIFEST_OUT" \\
   --seedvr2-repo "$SEEDVR2_REPO" \\
   --seedvr2-python "$SEEDVR2_PYTHON" \\
+  --model-dir "$SEEDVR2_MODEL_DIR" \\
   --dit-model "$SEEDVR2_MODEL" \\
   --blend-alpha "$SEEDVR2_BLEND_ALPHA" \\
   --batch-size "$SEEDVR2_BATCH_SIZE" \\

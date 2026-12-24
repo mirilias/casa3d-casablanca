@@ -83,7 +83,7 @@ def _camera_center_from_colmap(
 
 class TestCasa3DPipeline(unittest.TestCase):
     def test_version_and_curated_casablanca_zones(self) -> None:
-        self.assertEqual(casa3d.__version__, "1.1.0")
+        self.assertEqual(casa3d.__version__, "1.1.1")
 
         zones = list_zones()
         ids = {z.zone_id for z in zones}
@@ -922,6 +922,120 @@ class TestCasa3DPipeline(unittest.TestCase):
         self.assertIn("/opt/seedvr2_venv", bootstrap)
         self.assertIn("SEEDVR2_PYTHON=/opt/seedvr2_venv/bin/python", bootstrap)
         self.assertIn("700GB", gcp_sh)
+
+    def test_v111_preflight_audit_hardening(self) -> None:
+        # 1. Dockerfile & cloud_bootstrap.sh dependency parity (pycolmap 4.2, DA3 build+runtime, SAM2, yt-dlp[default])
+        for rel in ("deploy/Dockerfile", "deploy/cloud_bootstrap.sh"):
+            txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            for needle in (
+                "pycolmap>=4.2.0,<5",
+                "hatchling>=1.25",
+                "hatch-vcs>=0.4",
+                "hydra-core>=1.3.2",
+                "iopath>=0.1.10",
+                "moviepy==1.0.3",
+                "evo",
+                "yt-dlp[default]",
+                "SEEDVR2_MODEL_DIR",
+            ):
+                self.assertIn(needle, txt, f"{needle} missing in {rel}")
+
+        twin = load_zone_config("twin_center_massira")
+        _apply_quality_override(twin, "max")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "v111_audit"
+
+            # 2. Stage 1: Node.js JS runtime for 2026 yt-dlp
+            run_video_ingest(twin, work, dry_run=True)
+            harvest_sh = (work / "01_ingest" / "harvest_4k.sh").read_text(encoding="utf-8")
+            self.assertIn("--js-runtimes node", harvest_sh)
+            self.assertIn('YTDLP_JS_ARGS=(--js-runtimes node)', harvest_sh)
+
+            # 3. Stage 3: native pycolmap 4.2.1 DB + hloc@main open-DB + Y-down->Z-up fallback
+            run_pose_align(twin, work, dry_run=True)
+            bridge_py = work / "03_poses" / "run_hloc_bridge.py"
+            py_compile.compile(str(bridge_py), doraise=True)
+            bridge_src = bridge_py.read_text(encoding="utf-8")
+            self.assertNotIn("hloc.utils.database", bridge_src)
+            self.assertNotIn("COLMAPDatabase", bridge_src)
+            self.assertNotIn("DELETE FROM cameras", bridge_src)
+            self.assertIn("pycolmap.import_images", bridge_src)
+            self.assertIn("pycolmap.Database.open", bridge_src)
+            self.assertIn("CameraMode.PER_FOLDER", bridge_src)
+            self.assertIn("CameraMode.PER_IMAGE", bridge_src)
+            self.assertIn("inspect.signature(import_features)", bridge_src)
+
+            sfm_sh = (work / "03_poses" / "run_sfm_glomap.sh").read_text(encoding="utf-8")
+            self.assertIn("ALIGNED_TO_Z_UP=0", sfm_sh)
+            self.assertIn("ydown_to_zup_fallback.json", sfm_sh)
+
+            # 4. Pure-Python apply_sim3_to_colmap_sparse removes stale COLMAP 4.x frames.bin/rigs.bin sidecars
+            sparse_dir = Path(tmp) / "sparse_sidecars"
+            sparse_dir.mkdir()
+            (sparse_dir / "images.bin").write_bytes(
+                struct.pack("<Q", 1)
+                + struct.pack("<I4d3dI", 1, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1)
+                + b"cam/f.jpg\x00"
+                + struct.pack("<Q", 0)
+            )
+            (sparse_dir / "points3D.bin").write_bytes(
+                struct.pack("<Q", 1)
+                + struct.pack("<Q3d3BdQ", 1, 0.0, -10.0, 5.0, 255, 255, 255, 0.1, 0)
+            )
+            (sparse_dir / "frames.bin").write_bytes(b"stale")
+            (sparse_dir / "rigs.bin").write_bytes(b"stale")
+            ydown_to_zup = Sim3Transform(
+                scale=1.0,
+                rotation=[[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]],
+                translation=(0.0, 0.0, 0.0),
+                rmse_m=0.0,
+            )
+            apply_sim3_to_colmap_sparse(sparse_dir, ydown_to_zup)
+            self.assertFalse((sparse_dir / "frames.bin").exists())
+            self.assertFalse((sparse_dir / "rigs.bin").exists())
+            _, px, py, pz, _, _, _, _, _ = struct.unpack_from(
+                "<Q3d3BdQ", (sparse_dir / "points3D.bin").read_bytes(), 8
+            )
+            # COLMAP Y-down (0, -10 [10m up], 5 [5m fwd]) -> Z-up (0, +5 [North/fwd], +10 [Up])
+            self.assertAlmostEqual(px, 0.0, places=5)
+            self.assertAlmostEqual(py, 5.0, places=5)
+            self.assertAlmostEqual(pz, 10.0, places=5)
+
+            # 5. Stage 3.5 SeedVR2: strict CFR + even dims + persistent --model_dir
+            run_seedvr2_restore(twin, work, dry_run=True)
+            s3b_py = work / "03b_restored_images" / "seedvr2_worker.py"
+            py_compile.compile(str(s3b_py), doraise=True)
+            s3b_src = s3b_py.read_text(encoding="utf-8")
+            self.assertNotIn("-vsync", s3b_src)
+            self.assertIn("-fps_mode", s3b_src)
+            self.assertIn("w_even", s3b_src)
+            self.assertIn("h_even", s3b_src)
+            self.assertIn("--model_dir", s3b_src)
+            s3b_sh = (work / "03b_restored_images" / "run_seedvr2.sh").read_text(encoding="utf-8")
+            self.assertIn("SEEDVR2_MODEL_DIR", s3b_sh)
+            self.assertIn("--model-dir", s3b_sh)
+
+            # 6. Stage 4: stale images_2/images_4 cache clear + resume_ckpt strategy_state re-init
+            run_train_3dgut(twin, work, dry_run=True)
+            train_sh = (work / "04_splats" / "train_3dgut.sh").read_text(encoding="utf-8")
+            self.assertIn("images_2", train_sh)
+            self.assertIn("PREV_TARGET", train_sh)
+            patch_src = (work / "04_splats" / "patch_gsplat_casa3d.py").read_text(encoding="utf-8")
+            self.assertIn("isinstance(self.cfg.strategy, DefaultStrategy)", patch_src)
+
+            # 7. Stage 5: NVIDIA Fixer V2 Docker --entrypoint python + src bind mount + base tokenizer check
+            run_difix_refine(twin, work, dry_run=True)
+            loop_sh = (work / "05_difix_refine" / "run_difix3d_loop.sh").read_text(encoding="utf-8")
+            self.assertIn("--entrypoint python", loop_sh)
+            self.assertIn('FIXER_REPO/src:/work/src:ro', loop_sh)
+            self.assertIn("model_fast_tokenizer.pt", loop_sh)
+            self.assertIn("--warmup-iters 2", loop_sh)
+            self.assertIn("--batch_size 1", loop_sh)
+
+            # 8. Stage 6: idempotent 3dgsconverter --force
+            run_export_tiles(twin, work, viewer_dir=Path(tmp) / "viewer", dry_run=True)
+            exp_sh = (work / "06_export" / "convert_and_package.sh").read_text(encoding="utf-8")
+            self.assertEqual(exp_sh.count("3dgsconverter --force"), 2)
 
 
 if __name__ == "__main__":

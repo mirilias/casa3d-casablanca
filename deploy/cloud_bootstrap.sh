@@ -92,8 +92,12 @@ pip3 install $PIP_FLAGS --no-build-isolation \
   -r /opt/gsplat/examples/requirements.txt
 
 # 5. Vision / Masking / Depth / SfM / Export Python stack (3dgsconverter installed from GitHub — not on PyPI!)
+#    Includes pycolmap>=4.2.0 (COLMAP 4.2.1 rigs/frames schema & hloc@main), hatchling/hatch-vcs + moviepy/evo (DA3),
+#    hydra-core/iopath (SAM2), and yt-dlp[default] (2026 YouTube EJS solver with Node 22).
 pip3 install $PIP_FLAGS \
-  yt-dlp opencv-python-headless pillow numpy scipy requests plyfile \
+  "yt-dlp[default]" opencv-python-headless pillow numpy scipy requests plyfile \
+  "pycolmap>=4.2.0,<5" "hatchling>=1.25" "hatch-vcs>=0.4" \
+  "hydra-core>=1.3.2" "iopath>=0.1.10" "moviepy==1.0.3" evo \
   "transformers>=4.46.0" accelerate timm huggingface_hub \
   kornia einops omegaconf safetensors h5py addict trimesh gdown plotly splatreg \
   git+https://github.com/francescofugazzi/3dgsconverter.git
@@ -161,6 +165,8 @@ export DIFIX_REPO=/opt/Difix3D
 export DIFIX_PYTHON=/opt/difix_venv/bin/python
 export SEEDVR2_REPO=/opt/SeedVR2
 export SEEDVR2_PYTHON=/opt/seedvr2_venv/bin/python
+export SEEDVR2_MODEL_DIR="${SEEDVR2_MODEL_DIR:-$HF_HOME/seedvr2}"
+mkdir -p "$SEEDVR2_MODEL_DIR"
 
 # Auto-detect matching estimator GPU profile from live hardware
 DETECTED_GPU="rtx4090"
@@ -180,6 +186,6 @@ echo ">>> Estimation des ressources GPU pour $ZONE (profil detecte: $DETECTED_GP
 casa3d estimate --zone "$ZONE" --gpu "$DETECTED_GPU"
 
 echo ">>> Lancement complet en mode LIVE (Etapes 0 -> 3.5 SeedVR2 -> 6) :"
-echo "    export GSPLAT_EXAMPLES=/opt/gsplat/examples DIFIX_REPO=/opt/Difix3D DIFIX_PYTHON=/opt/difix_venv/bin/python SEEDVR2_REPO=/opt/SeedVR2 SEEDVR2_PYTHON=/opt/seedvr2_venv/bin/python HF_HOME=$HF_HOME"
+echo "    export GSPLAT_EXAMPLES=/opt/gsplat/examples DIFIX_REPO=/opt/Difix3D DIFIX_PYTHON=/opt/difix_venv/bin/python SEEDVR2_REPO=/opt/SeedVR2 SEEDVR2_PYTHON=/opt/seedvr2_venv/bin/python SEEDVR2_MODEL_DIR=$SEEDVR2_MODEL_DIR HF_HOME=$HF_HOME"
 echo "    casa3d run --zone $ZONE --live                  # ULTRA (4K / 6.5M splats / SeedVR2-3B)"
 echo "    casa3d run --zone $ZONE --quality max --live    # ONLINE-MAX (4K / 10M splats / 60k steps / SeedVR2-7B / 4x Fixer — 80-96GB GPU)"

@@ -30,7 +30,7 @@ def _default_workdir(zone_id: str) -> Path:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="casa3d",
-        description="Casa3D v1.1.0 ONLINE-MAX — Pipeline 2026 de reconstruction 3D 360° hyper-realiste de Casablanca (Maarif & Anfa)",
+        description=f"Casa3D v{__version__} ONLINE-MAX — Pipeline 2026 de reconstruction 3D 360° hyper-realiste de Casablanca (Maarif & Anfa)",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)

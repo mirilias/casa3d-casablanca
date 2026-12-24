@@ -702,8 +702,9 @@ PASSES={passes}
 DIFIX_MODEL="{difix_model}"
 DIFIX_REPO="${{DIFIX_REPO:-/opt/Difix3D}}"
 ENABLE_COSMOS_FIXER="${{ENABLE_COSMOS_FIXER:-{enable_cosmos_fixer}}}"
+FIXER_REPO="${{FIXER_REPO:-/opt/Fixer}}"
 FIXER_DOCKER_IMAGE="${{FIXER_DOCKER_IMAGE:-fixer-cosmos-env}}"
-FIXER_MODEL_DIR="${{FIXER_MODEL_DIR:-/opt/Fixer/models}}"
+FIXER_MODEL_DIR="${{FIXER_MODEL_DIR:-$FIXER_REPO/models}}"
 FIXER_TIMESTEP="${{FIXER_TIMESTEP:-250}}"
 GSPLAT_EXAMPLES="${{GSPLAT_EXAMPLES:-/opt/gsplat/examples}}"
 PATCHED_DIR="$SPLATS_DIR/trainer_casa3d"
@@ -749,26 +750,34 @@ for pass in $(seq 1 "$PASSES"); do
   # 2) Single-step diffusion cleaning: NVIDIA Fixer (Cosmos V2) on final pass if available, else DifixPipeline (difix_ref)
   USE_COSMOS=0
   if [ "$ENABLE_COSMOS_FIXER" = "1" ] && [ "$pass" -eq "$PASSES" ]; then
-    if command -v docker >/dev/null 2>&1 && docker image inspect "$FIXER_DOCKER_IMAGE" >/dev/null 2>&1 && [ -f "$FIXER_MODEL_DIR/pretrained/pretrained_fixer.pkl" ]; then
+    if command -v docker >/dev/null 2>&1 \\
+       && docker image inspect "$FIXER_DOCKER_IMAGE" >/dev/null 2>&1 \\
+       && [ -f "$FIXER_REPO/src/inference_pretrained_model.py" ] \\
+       && [ -f "$FIXER_MODEL_DIR/pretrained/pretrained_fixer.pkl" ] \\
+       && [ -f "$FIXER_MODEL_DIR/base/model_fast_tokenizer.pt" ]; then
       USE_COSMOS=1
     else
-      echo ">>> [Stage 5] NVIDIA Fixer (Cosmos V2) image/weights absents -> fallback propre sur $DIFIX_MODEL"
+      echo ">>> [Stage 5] NVIDIA Fixer (Cosmos V2) image/repo/weights absents -> fallback propre sur $DIFIX_MODEL"
     fi
   fi
 
   if [ "$USE_COSMOS" = "1" ]; then
     echo ">>> [Stage 5] Final Pass $pass/$PASSES: NVIDIA Fixer (Cosmos Predict2 V2, timestep=$FIXER_TIMESTEP)"
     docker run --rm --gpus=all --ipc=host \\
+      --entrypoint python \\
+      -v "$FIXER_REPO/src:/work/src:ro" \\
       -v "$RENDER_DIR:/work/in:ro" \\
       -v "$CLEAN_DIR:/work/out" \\
       -v "$FIXER_MODEL_DIR:/work/models:ro" \\
       "$FIXER_DOCKER_IMAGE" \\
-      python /work/src/inference_pretrained_model.py \\
+      /work/src/inference_pretrained_model.py \\
         --model /work/models/pretrained/pretrained_fixer.pkl \\
         --input /work/in \\
         --output /work/out \\
         --timestep "$FIXER_TIMESTEP" \\
-        --resolution 1024
+        --resolution 1024 \\
+        --batch_size 1 \\
+        --warmup-iters 2
   else
     "$DIFIX_PYTHON" "$WORKER" clean \\
       --difix-repo "$DIFIX_REPO" \\

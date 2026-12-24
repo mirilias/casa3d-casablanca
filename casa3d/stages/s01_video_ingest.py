@@ -115,8 +115,8 @@ WGS84_F = 1.0 / 298.257223563
 WGS84_E2 = WGS84_F * (2.0 - WGS84_F)
 
 WIKIMEDIA_UA = (
-    "Casa3D-Pipeline/0.3 "
-    "(https://github.com/casa3d-pipeline; contact: research@casa3d.local) "
+    "Casa3D-Pipeline/1.1 "
+    "(https://github.com/mirilias/casa3d-casablanca; contact: research@casa3d.local) "
     "Python-urllib/3"
 )
 
@@ -677,6 +677,10 @@ def _build_harvest_script(
         "",
         f"# Casa3D Stage 1 ({zone.pipeline.quality_profile.upper()}) — Extraction SDR/HDR-safe jusqu'a {max_w}px (-qmin 1 -q:v 2)",
         "# Astuce VM Cloud: exportez YT_COOKIES=/chemin/cookies.txt si YouTube demande une session.",
+        "YTDLP_JS_ARGS=()",
+        'if command -v node >/dev/null 2>&1 && yt-dlp --help 2>&1 | grep -q -- "--js-runtimes"; then',
+        '  YTDLP_JS_ARGS=(--js-runtimes node)',
+        "fi",
         "",
         "extract_frames_hdr_safe() {",
         '  local vid_file="$1"',
@@ -718,7 +722,7 @@ def _build_harvest_script(
                 f'echo ">>> [{src.modality.upper()}] {src.title}"',
                 f'mkdir -p "{cam_dir}"',
                 (
-                    f'yt-dlp {cookie_flag}'
+                    f'yt-dlp "${{YTDLP_JS_ARGS[@]}}" {cookie_flag}'
                     f'-f "bestvideo[height<=2160][dynamic_range=SDR]/bestvideo[height<=2160]/best" '
                     f"{sec_flags} "
                     f'-o "{vid_tpl}" "{src.url}" || echo "WARN: echec temporaire sur {src.id}, suite..."'

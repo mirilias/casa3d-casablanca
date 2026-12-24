@@ -607,8 +607,11 @@ python3 "$TRANSFORM_PY" \\
 
 ENU_STAGE="{enu_bbox_ply}"
 if command -v 3dgsconverter >/dev/null 2>&1; then
-  3dgsconverter -i "$ENU_STAGE" -o "{enu_sor_ply}" -f 3dgs --min_opacity 13 --sor_intensity 6 --keep_multicluster
-  ENU_STAGE="{enu_sor_ply}"
+  if 3dgsconverter --force -i "$ENU_STAGE" -o "{enu_sor_ply}" -f 3dgs --min_opacity 13 --sor_intensity 6 --keep_multicluster; then
+    ENU_STAGE="{enu_sor_ply}"
+  else
+    echo "Warn: 3dgsconverter SOR a echoue; poursuite avec le PLY deja filtre par prune_enu."
+  fi
 fi
 
 if command -v splat-transform >/dev/null 2>&1; then
@@ -633,7 +636,7 @@ if command -v splat-transform >/dev/null 2>&1; then
 elif command -v ply_to_spz >/dev/null 2>&1; then
   ply_to_spz "{rub_ply}" "{spz_out}"
 elif command -v 3dgsconverter >/dev/null 2>&1; then
-  3dgsconverter -i "{rub_ply}" -o "{spz_out}" -f spz
+  3dgsconverter --force -i "{rub_ply}" -o "{spz_out}" -f spz
 else
   echo "Info: installez @playcanvas/splat-transform (Node 22+), nianticlabs/spz ou 3dgsconverter pour generer {spz_out}"
 fi

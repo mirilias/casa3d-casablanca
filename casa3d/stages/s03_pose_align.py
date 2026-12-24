@@ -30,7 +30,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import sqlite3
 from collections import defaultdict
 from pathlib import Path
 
@@ -252,51 +251,66 @@ def _append_roma_v2_bridge_matches(
     return bridged
 
 
-def _assign_per_modality_cameras(
+def _populate_colmap_db_pycolmap(
     db_path: Path,
     images_dir: Path,
+    rel_images: list[str],
     modality_map: dict[str, str],
-) -> None:
-    """Update COLMAP DB cameras table with per-modality models (SIMPLE_RADIAL / OPENCV_FISHEYE / per-still)."""
+    pairs_all_path: Path,
+    feat_h5: Path,
+    matches_h5: Path,
+) -> dict[str, int]:
+    """Populate a COLMAP 4.2+ database natively via pycolmap (valid cameras, rigs, frames & images).
+
+    Avoids raw SQLite camera deletion (which breaks COLMAP 4.x rigs/rig_sensors/frames foreign keys)
+    and supports hloc@main's open `pycolmap.Database` signature for import_features/import_matches.
+    """
+    import inspect
     import pycolmap  # type: ignore
+    from hloc.triangulation import import_features, import_matches  # type: ignore
 
-    model_ids = {
-        "SIMPLE_RADIAL": int(pycolmap.CameraModelId.SIMPLE_RADIAL),
-        "OPENCV_FISHEYE": int(pycolmap.CameraModelId.OPENCV_FISHEYE),
-    }
-    con = sqlite3.connect(str(db_path))
-    cur = con.cursor()
-    rows = cur.execute("SELECT image_id, name FROM images ORDER BY name").fetchall()
-    cur.execute("DELETE FROM cameras")
-    folder_cam_id: dict[tuple[str, int, int], int] = {}
-    next_cam_id = 1
+    if db_path.exists():
+        db_path.unlink()
+    with pycolmap.Database.open(db_path) as _:
+        pass
 
-    for image_id, rel_name in rows:
-        img_path = images_dir / rel_name
-        with Image.open(img_path) as im:
-            w, h = im.size
-        folder = Path(rel_name).parent.name
+    # Partition images by (camera_model, share_per_folder) so ImageReader creates exact COLMAP 4.x rigs & cameras
+    buckets: dict[tuple[str, bool], list[str]] = defaultdict(list)
+    for rel in rel_images:
+        folder = Path(rel).parent.name
         model_name, share_folder = _camera_policy(folder, modality_map)
-        key = (folder, w, h)
-        if share_folder and key in folder_cam_id:
-            cam_id = folder_cam_id[key]
-        else:
-            cam_id = next_cam_id
-            next_cam_id += 1
-            if share_folder:
-                folder_cam_id[key] = cam_id
-            f_init = 0.85 * max(w, h) if model_name == "OPENCV_FISHEYE" else 1.15 * max(w, h)
-            if model_name == "OPENCV_FISHEYE":
-                params = np.array([f_init, f_init, w * 0.5, h * 0.5, 0.0, 0.0, 0.0, 0.0], dtype=np.float64)
-            else:
-                params = np.array([f_init, w * 0.5, h * 0.5, 0.0], dtype=np.float64)
-            cur.execute(
-                "INSERT INTO cameras (camera_id, model, width, height, params, prior_focal_length) VALUES (?, ?, ?, ?, ?, ?)",
-                (cam_id, model_ids[model_name], w, h, params.tobytes(), 0),
-            )
-        cur.execute("UPDATE images SET camera_id = ? WHERE image_id = ?", (cam_id, image_id))
-    con.commit()
-    con.close()
+        buckets[(model_name, share_folder)].append(rel)
+
+    for (model_name, share_folder), img_list in sorted(buckets.items()):
+        cam_mode = pycolmap.CameraMode.PER_FOLDER if share_folder else pycolmap.CameraMode.PER_IMAGE
+        opts = pycolmap.ImageReaderOptions()
+        opts.camera_model = model_name
+        opts.default_focal_length_factor = 0.85 if model_name == "OPENCV_FISHEYE" else 1.15
+        pycolmap.import_images(
+            db_path,
+            images_dir,
+            cam_mode,
+            image_names=sorted(img_list),
+            options=opts,
+        )
+
+    with pycolmap.Database.open(db_path) as db:
+        image_ids: dict[str, int] = {img.name: int(img.image_id) for img in db.read_all_images()}
+        if not image_ids:
+            raise RuntimeError(f"pycolmap.import_images imported 0 images into {db_path}")
+
+        # hloc@main expects an open pycolmap.Database; older hloc accepted database_path: Path
+        feat_params = list(inspect.signature(import_features).parameters.keys())
+        uses_open_db = len(feat_params) >= 2 and feat_params[1] in {"db", "database"}
+        if uses_open_db:
+            import_features(image_ids, db, feat_h5)
+            import_matches(image_ids, db, pairs_all_path, matches_h5)
+
+    if not uses_open_db:
+        import_features(image_ids, db_path, feat_h5)
+        import_matches(image_ids, db_path, pairs_all_path, matches_h5)
+
+    return image_ids
 
 
 def main() -> None:
@@ -311,8 +325,6 @@ def main() -> None:
     args = p.parse_args()
 
     from hloc import extract_features, match_features, pairs_from_retrieval  # type: ignore
-    from hloc.triangulation import import_features, import_matches  # type: ignore
-    from hloc.utils.database import COLMAPDatabase  # type: ignore
 
     images_dir = Path(args.images_dir)
     masks_dir = Path(args.masks_dir)
@@ -388,22 +400,11 @@ def main() -> None:
     )
     print(f"[hloc] Bridged {bridged}/{len(unique_bridge)} street<->drone pairs via RoMa v2.")
 
-    # 5. Populate COLMAP SQLite database with per-modality cameras, features, and matches
-    if db_path.exists():
-        db_path.unlink()
-    db = COLMAPDatabase.connect(db_path)
-    db.create_tables()
-    image_ids: dict[str, int] = {}
-    for idx, rel in enumerate(rel_images, start=1):
-        db.add_image(rel, camera_id=1, image_id=idx)
-        image_ids[rel] = idx
-    db.commit()
-    db.close()
-
-    _assign_per_modality_cameras(db_path, images_dir, modality_map)
-    import_features(image_ids, db_path, feat_h5)
-    import_matches(image_ids, db_path, pairs_all_path, matches_h5)
-    print(f"[hloc] Populated COLMAP database {db_path} ({len(rel_images)} images, {len(all_pairs)} pairs).")
+    # 5. Populate COLMAP 4.2+ database natively via pycolmap (cameras + rigs + frames + features + matches)
+    image_ids = _populate_colmap_db_pycolmap(
+        db_path, images_dir, rel_images, modality_map, pairs_all_path, feat_h5, matches_h5
+    )
+    print(f"[hloc] Populated COLMAP 4.x database {db_path} ({len(image_ids)} images, {len(all_pairs)} pairs).")
 
 
 if __name__ == "__main__":
@@ -661,7 +662,7 @@ def _build_sfm_script(zone: ZoneConfig, workdir: Path) -> str:
             '    cp -a "$SPARSE_DIR/0" "$POSE_DIR/sparse_raw/0"',
             "  fi",
             "",
-            "  # 1. Gravity / Manhattan verticality alignment (Twin Center facade verticals)",
+            "  # 1. Gravity / Manhattan verticality alignment (Twin Center facade verticals -> COLMAP Y-down)",
             '  mkdir -p "$POSE_DIR/sparse_oriented"',
             '  if colmap model_orientation_aligner \\',
             '    --image_path "$IMAGES_DIR" \\',
@@ -670,7 +671,8 @@ def _build_sfm_script(zone: ZoneConfig, workdir: Path) -> str:
             '    cp -a "$POSE_DIR/sparse_oriented/." "$SPARSE_DIR/0/"',
             "  fi",
             "",
-            "  # 2. Automatic metric ENU registration from Stage 1 Mapillary/Wikimedia ENU GPS priors",
+            "  # 2. Automatic metric ENU Z-up registration from Stage 1 Mapillary/Wikimedia/KartaView ENU GPS priors",
+            "  ALIGNED_TO_Z_UP=0",
             '  if [ -f "$GPS_ENU" ] && [ "$(wc -l < "$GPS_ENU")" -ge 3 ]; then',
             '    echo ">>> [GEO] Aligning sparse/0 to Casablanca ENU Z-up via colmap model_aligner (--ref_is_gps 0 --alignment_type custom)"',
             '    mkdir -p "$POSE_DIR/sparse_enu"',
@@ -682,6 +684,7 @@ def _build_sfm_script(zone: ZoneConfig, workdir: Path) -> str:
             "      --alignment_type custom \\",
             "      --alignment_max_error 5.0; then",
             '      cp -a "$POSE_DIR/sparse_enu/." "$SPARSE_DIR/0/"',
+            "      ALIGNED_TO_Z_UP=1",
             "    fi",
             "  fi",
             "",
@@ -689,6 +692,18 @@ def _build_sfm_script(zone: ZoneConfig, workdir: Path) -> str:
             f'  if [ -f "{geo_transform_path}" ]; then',
             '    echo ">>> [SIM3] Applying geo_transform.json Sim(3) directly onto sparse/0 (ENU Z-up)"',
             f'    python3 "{apply_sim3_script}" --sparse-dir "$SPARSE_DIR/0" --geo-transform "{geo_transform_path}"',
+            "    ALIGNED_TO_Z_UP=1",
+            "  fi",
+            "",
+            "  # 4. Fallback: if neither GPS ENU nor GCP Sim(3) aligned sparse/0, convert Manhattan Y-down -> Z-up",
+            "  #    so Stage 4/6 canonical Z-up -> RUB (Rx -90 deg) always keeps towers strictly upright.",
+            '  if [ "$ALIGNED_TO_Z_UP" -eq 0 ]; then',
+            '    echo ">>> [ORIENT] <3 GPS priors: rotating gravity-aligned COLMAP Y-down sparse/0 -> canonical Z-up"',
+            '    YDOWN_TO_ZUP_JSON="$POSE_DIR/ydown_to_zup_fallback.json"',
+            "    cat > \"$YDOWN_TO_ZUP_JSON\" <<'JSON'",
+            '{"scale": 1.0, "rotation": [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]], "translation": [0.0, 0.0, 0.0], "rmse_m": 0.0}',
+            "JSON",
+            f'    python3 "{apply_sim3_script}" --sparse-dir "$SPARSE_DIR/0" --geo-transform "$YDOWN_TO_ZUP_JSON"',
             "  fi",
             "fi",
         ]
