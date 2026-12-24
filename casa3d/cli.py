@@ -8,7 +8,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Sequence
 
-from casa3d.config import list_zones, load_zone_config
+from casa3d import __version__
+from casa3d.config import ZoneConfig, list_zones, load_zone_config
 from casa3d.estimator import GPU_PROFILES, estimate_build
 from casa3d.stages import (
     run_difix_refine,
@@ -28,17 +29,29 @@ def _default_workdir(zone_id: str) -> Path:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="casa3d",
-        description="Casa3D — Pipeline 2026 de reconstruction 3D Gaussian Splatting de Casablanca (Maarif & Anfa)",
+        description="Casa3D v1.0.0 HYPER-REAL — Pipeline 2026 de reconstruction 3D Gaussian Splatting de Casablanca (Maarif & Anfa)",
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("zones", help="Lister les boulevards / zones pre-configurees")
 
-    p_est = sub.add_parser("estimate", help="Estimer VRAM, poids SPZ/PLY, duree et cout GPU Cloud")
+    p_est = sub.add_parser("estimate", help="Estimer VRAM, RAM, disque, poids SPZ/PLY, duree et cout GPU Cloud")
     p_est.add_argument("--zone", default="twin_center_massira", help="ID de zone ou chemin JSON")
     p_est.add_argument("--length", type=float, default=None, help="Longueur du boulevard en metres (override)")
-    p_est.add_argument("--gpu", choices=sorted(GPU_PROFILES.keys()), default="rtx4090")
-    p_est.add_argument("--difix-passes", type=int, default=2)
+    p_est.add_argument("--gpu", choices=sorted(GPU_PROFILES.keys()), default="gcp_g4")
+    p_est.add_argument(
+        "--quality",
+        choices=["standard", "ultra"],
+        default=None,
+        help="Forcer le profil de qualite (standard=1080p/3.5M splats | ultra=4K natif/6.5M splats/45k steps/3x Difix3D+)",
+    )
+    p_est.add_argument(
+        "--difix-passes",
+        type=int,
+        default=None,
+        help="Nombre de passes Difix3D+ (defaut: profil de la zone)",
+    )
     p_est.add_argument("--field-360", action="store_true", help="Inclure une capture terrain 360 complementaire")
 
     def _add_common(sp: argparse.ArgumentParser) -> None:
@@ -49,28 +62,39 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--quality", choices=["standard", "ultra"], default=None, help="Forcer le profil de qualite (standard=1080p/3.5M splats | ultra=4K natif/6.5M splats/3x Difix3D+)")
         sp.add_argument("--cookies", type=Path, default=None, help="Fichier cookies.txt pour yt-dlp sur VM Cloud")
 
+    def _add_trainer_arg(sp: argparse.ArgumentParser) -> None:
+        sp.add_argument(
+            "--trainer",
+            choices=["gsplat", "3dgrut", "3dgrt"],
+            default=None,
+            help="Forcer le backend d'entrainement 3DGS (gsplat | 3dgrut | 3dgrt)",
+        )
+
     p_run = sub.add_parser("run", help="Executer tout le pipeline (Etapes 0 -> 6)")
     _add_common(p_run)
+    _add_trainer_arg(p_run)
     p_run.add_argument("--gcp", type=Path, default=None, help="Fichier JSON de points de controle Sim(3) (optionnel)")
 
     for name, desc in [
         ("osm", "Etape 0: Empreintes OSM 3D + maillage OBJ metrique + ancre Cesium"),
-        ("ingest", "Etape 1: Telechargement 4K YouTube + photos HD Mapillary/Wikimedia + filtrage nettete"),
-        ("mask", "Etape 2: Masquage dynamique IA (Grounded-SAM 2)"),
-        ("poses", "Etape 3: Poses multi-videos (GLOMAP/VGGT) + alignement Sim(3)"),
-        ("train", "Etape 4: Entrainement gsplat 3DGUT + MCMC + PPISP"),
-        ("refine", "Etape 5: Raffinage generatif NVIDIA Difix3D+ / Fixer"),
-        ("export", "Etape 6: Export SPZ, OGC 3D Tiles 2.0, UE5 et Viewer Spark 2.0"),
+        ("ingest", "Etape 1: Telechargement 4K SDR/HDR-safe YouTube + photos HD Mapillary/Wikimedia + filtrage nettete"),
+        ("mask", "Etape 2: Masquage dynamique IA (Grounded-SAM 2 + SegFormer ciel 0px)"),
+        ("poses", "Etape 3: Poses multi-videos (hloc ALIKED+LightGlue+RoMa v2 + COLMAP 4.2 global_mapper) + Sim(3)"),
+        ("train", "Etape 4: Entrainement gsplat 3DGUT / 3DGRUT + MCMC + PPISP + DA3 Depth"),
+        ("refine", "Etape 5: Raffinage generatif NVIDIA Difix3D+ (nvidia/difix_ref) / Fixer"),
+        ("export", "Etape 6: Export ENU->RUB, SPZ v4, Spark 2.4 RAD LoD, OGC 3D Tiles 1.1, UE 5.8 et Viewer"),
     ]:
         sp = sub.add_parser(name, help=desc)
         _add_common(sp)
         if name == "poses":
             sp.add_argument("--gcp", type=Path, default=None, help="Fichier JSON de points de controle Sim(3)")
+        if name == "train":
+            _add_trainer_arg(sp)
 
     return parser
 
 
-def _apply_quality_override(zone, quality: str | None) -> None:
+def _apply_quality_override(zone: ZoneConfig, quality: str | None) -> None:
     if quality == "ultra":
         zone.pipeline.quality_profile = "ultra"
         zone.pipeline.max_image_width_px = 3840
@@ -117,12 +141,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             gpu_key=args.gpu,
             difix_passes=args.difix_passes,
             include_field_360=args.field_360,
+            zone=zone,
+            quality_profile=args.quality,
         )
         print(json.dumps(asdict(est), indent=2, ensure_ascii=False))
         return 0
 
     zone = load_zone_config(args.zone)
     _apply_quality_override(zone, args.quality)
+    trainer_override = getattr(args, "trainer", None)
+    if trainer_override:
+        zone.pipeline.trainer_backend = trainer_override
+        zone.validate()
     workdir = args.workdir or _default_workdir(zone.zone_id)
     dry_run = not args.live
 
@@ -144,6 +174,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         res = {
             "zone_id": zone.zone_id,
             "quality_profile": zone.pipeline.quality_profile,
+            "trainer_backend": zone.pipeline.trainer_backend,
             "workdir": str(workdir),
             "dry_run": dry_run,
             "stages": [

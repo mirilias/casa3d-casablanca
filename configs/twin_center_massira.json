@@ -2,7 +2,7 @@
   "zone_id": "twin_center_massira",
   "name": "Twin Center -> Boulevard Al Massira Al Khadra (Maarif ULTRA Edition)",
   "district": "Maarif / Frontiere Anfa, Casablanca",
-  "description": "Edition ULTRA TOP-NOTCH (~450m) partant du carrefour Twin Center / Bd Mohammed Zerktouni et descendant tout le Boulevard Al Massira Al Khadra renove (avec amorce vers Bd d'Anfa). 18 sources video 4K diurnes verifiees (2024-2026) + harvester de photos HD Mapillary API v4 & Wikimedia Commons + profil 6.5M splats / 3DGUT / 3 passes Difix3D+.",
+  "description": "Edition ULTRA TOP-NOTCH (~450m) partant du carrefour Twin Center / Bd Mohammed Zerktouni et descendant tout le Boulevard Al Massira Al Khadra renove (avec amorce vers Bd d'Anfa). 16 sources video 4K diurnes coherentes post-renovation (2025-2026) + harvester de photos HD Mapillary API v4 & Wikimedia Commons + hloc (ALIKED+LightGlue+RoMa v2) + COLMAP 4.2 global_mapper + profil 6.5M splats / 3DGUT / PPISP / DA3 / 3 passes Difix3D+.",
   "origin_wgs84": {
     "lat": 33.58658,
     "lon": -7.63221,
@@ -159,18 +159,6 @@
       "notes": "Chapitre officiel '28:13 -> Maarif' avec entree directe vers Twin Center / Zerktouni."
     },
     {
-      "id": "yt_jawla4k_maarif_2025",
-      "title": "Maarif Casablanca Walking Tour 4K UHD (Jawla4k Jan 2025)",
-      "url": "https://www.youtube.com/watch?v=FEpDQEB1Rtk",
-      "modality": "walking",
-      "camera_group": "cam_jawla4k_day_25",
-      "resolution": "4K UHD",
-      "segments": ["00:01:00-00:10:00"],
-      "fps_extract": 2.0,
-      "weight": 1.0,
-      "notes": "Marche diurne 4K tres nette dans Maarif (complement d'angles sur les facades)."
-    },
-    {
       "id": "yt_tawada_maarif_2025",
       "title": "CASABLANCA City walking tour - Casablanca Morocco 4K UHD (Twin Center / Maarif)",
       "url": "https://www.youtube.com/watch?v=O9wDurQs6uo",
@@ -193,30 +181,6 @@
       "fps_extract": 2.0,
       "weight": 0.95,
       "notes": "Capture decembre 2026 reliant le carrefour Zerktouni vers le nord."
-    },
-    {
-      "id": "yt_zerktouni_massira_walk_2024",
-      "title": "Tour Maarif via Bd Mohammed Zerktouni & Bd Al Massira (Dec 2024)",
-      "url": "https://www.youtube.com/watch?v=jkny26zAEDI",
-      "modality": "walking",
-      "camera_group": "cam_achtari_zerk_massira",
-      "resolution": "4K UHD",
-      "segments": ["00:00:30-00:10:00"],
-      "fps_extract": 1.5,
-      "weight": 0.95,
-      "notes": "Enchaine directement Bd Mohammed Zerktouni et Bd Al Massira — pont SfM ideal au carrefour Twin Center."
-    },
-    {
-      "id": "yt_zerktouni_renov_2025",
-      "title": "Bd Mohammed Zerktouni Maarif apres renovations (Mars 2025)",
-      "url": "https://www.youtube.com/watch?v=Tgdcwtscfgo",
-      "modality": "walking",
-      "camera_group": "cam_zerktouni_renov_25",
-      "resolution": "4K",
-      "segments": ["00:00:30-00:08:00"],
-      "fps_extract": 1.5,
-      "weight": 0.95,
-      "notes": "Couvre la chaussee et les trottoirs renoves de Zerktouni face au Twin Center."
     },
     {
       "id": "yt_massira_drive_2025",
@@ -320,25 +284,31 @@
       "bicycle",
       "person",
       "pedestrian",
-      "windshield",
       "car hood",
       "dashboard",
-      "watermark",
-      "sky"
+      "wiper",
+      "a-pillar",
+      "side mirror",
+      "watermark"
     ],
     "mask_dilation_px": 14,
-    "sfm_backend": "glomap",
+    "sfm_backend": "colmap_global",
+    "feature_matcher": "hloc_aliked_lightglue",
     "pose_init_model": "vggt",
+    "trainer_backend": "gsplat",
     "gsplat_strategy": "mcmc",
     "gsplat_max_splats": 6500000,
     "gsplat_steps": 45000,
     "enable_3dgut": true,
     "enable_ppisp": true,
     "enable_depth_loss": true,
+    "enable_da3_depth": true,
+    "enable_sky_alpha_loss": true,
+    "coarse_to_fine": true,
     "difix_passes": 3,
     "difix_novel_views": 96,
     "difix_model": "nvidia/difix_ref",
-    "export_formats": ["ply", "spz", "compressed_ply", "3dtiles"]
+    "export_formats": ["ply", "spz", "rad", "3dtiles"]
   },
   "camera_presets": [
     {

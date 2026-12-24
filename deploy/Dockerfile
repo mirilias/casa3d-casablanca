@@ -1,50 +1,102 @@
-# Casa3D 2026 GPU Image — CUDA 12.8 + PyTorch 2.7 + gsplat 3DGUT + GLOMAP + Grounded-SAM2 + Difix3D+ + SPZ
+# Casa3D 2026 GPU Image — CUDA 12.8 + PyTorch 2.9.1 + COLMAP 4.2.1 CUDA (global_mapper)
+# + gsplat v1.6+ (3DGUT/MCMC/PPISP) + Grounded-SAM2 + hloc + Depth-Anything-3 + isolated Difix3D+ venv + SPZ + SplatTransform
 FROM nvidia/cuda:12.8.0-devel-ubuntu24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PYTHONUNBUFFERED=1
-ENV TORCH_CUDA_ARCH_LIST="8.6;8.9;9.0"
+# Covers A100 (8.0), RTX 3090/A6000 (8.6), RTX 4090/L40S/L4 (8.9), H100 (9.0), RTX 5090 / RTX PRO 6000 Blackwell (12.0+PTX)
+ENV TORCH_CUDA_ARCH_LIST="8.0;8.6;8.9;9.0;12.0+PTX"
+ENV MAX_JOBS=4
+ENV HF_HOME=/cache/huggingface
+ENV TORCH_HOME=/cache/torch
 
+# 1. Core system deps, zlib/zstd (required by nianticlabs/spz), ffmpeg, and COLMAP 4.2.x CUDA build libraries
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    git curl wget build-essential cmake ninja-build pkg-config \
-    python3.12 python3.12-venv python3-pip ffmpeg \
-    colmap libgl1 libglib2.0-0 libceres-dev libeigen3-dev libboost-all-dev \
-    nodejs npm \
+    git curl wget ca-certificates gnupg build-essential cmake ninja-build pkg-config \
+    python3.12 python3.12-venv python3.12-dev python3-pip ffmpeg \
+    zlib1g-dev libzstd-dev \
+    libboost-program-options-dev libboost-graph-dev libboost-system-dev \
+    libeigen3-dev libopenimageio-dev openimageio-tools libmetis-dev \
+    libgoogle-glog-dev libsqlite3-dev libcgal-dev libceres-dev \
+    libcurl4-openssl-dev libssl-dev libgl1 libglib2.0-0 \
+    && mkdir -p /usr/include/opencv4 /cache/huggingface /cache/torch \
     && rm -rf /var/lib/apt/lists/*
+
+# 2. Node.js 22 LTS + PlayCanvas SplatTransform CLI (@playcanvas/splat-transform requires Node 22+)
+RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
+    apt-get install -y --no-install-recommends nodejs && \
+    npm install -g @playcanvas/splat-transform && \
+    rm -rf /var/lib/apt/lists/*
 
 WORKDIR /opt
 
-# 1. PyTorch 2.7+ (CUDA 12.8)
-RUN pip3 install --break-system-packages --upgrade pip && \
-    pip3 install --break-system-packages torch torchvision --index-url https://download.pytorch.org/whl/cu128
+# 3. COLMAP 4.2.1 built with CUDA (includes merged GLOMAP as `colmap global_mapper` + GPU SIFT + Caspar GPU BA)
+RUN git clone --depth 1 --branch 4.2.1 https://github.com/colmap/colmap.git /opt/colmap && \
+    cmake -S /opt/colmap -B /opt/colmap/build -GNinja \
+      -DCUDA_ENABLED=ON \
+      -DCMAKE_CUDA_ARCHITECTURES="80;86;89;90;120" \
+      -DGUI_ENABLED=OFF \
+      -DMVS_ENABLED=OFF \
+      -DCMAKE_BUILD_TYPE=Release && \
+    ninja -C /opt/colmap/build -j"${MAX_JOBS}" install && \
+    rm -rf /opt/colmap/build && \
+    colmap --help >/dev/null
 
-# 2. nerfstudio-project/gsplat (main -> 3DGUT + MCMC + PPISP)
+# 4. PyTorch 2.9.1 + torchvision 0.24.1 (cu128 — pinned to match gsplat/examples/requirements.txt)
+RUN pip3 install --break-system-packages --upgrade pip setuptools wheel && \
+    pip3 install --break-system-packages \
+      torch==2.9.1 torchvision==0.24.1 \
+      --index-url https://download.pytorch.org/whl/cu128
+
+# 5. nerfstudio-project/gsplat (main -> 3DGUT + MCMC + PPISP + fused-ssim + fused-bilagrid)
+# Use --extra-index-url cu128 + --no-build-isolation so PyTorch cu128 is preserved and CUDA extensions compile cleanly.
 RUN git clone --depth 1 https://github.com/nerfstudio-project/gsplat.git /opt/gsplat && \
     pip3 install --break-system-packages --no-build-isolation -e /opt/gsplat && \
-    pip3 install --break-system-packages -r /opt/gsplat/examples/requirements.txt
+    pip3 install --break-system-packages --no-build-isolation \
+      --extra-index-url https://download.pytorch.org/whl/cu128 \
+      -r /opt/gsplat/examples/requirements.txt
 
-# 3. Video harvesting, masking (Grounded-SAM2 / Transformers), and compression tools
+# 6. Video harvesting, Grounded-SAM2, hloc/LightGlue, Depth Anything 3, splatreg, and 3dgsconverter (GitHub — not on PyPI)
 RUN pip3 install --break-system-packages \
     yt-dlp opencv-python-headless pillow numpy scipy requests plyfile \
-    transformers diffusers accelerate timm huggingface_hub \
-    git+https://github.com/facebookresearch/sam2.git \
-    splatreg 3dgsconverter
+    "transformers>=4.46.0" accelerate timm huggingface_hub \
+    kornia einops omegaconf safetensors h5py addict trimesh gdown plotly splatreg \
+    git+https://github.com/francescofugazzi/3dgsconverter.git && \
+    SAM2_BUILD_CUDA=0 pip3 install --break-system-packages --no-build-isolation \
+      git+https://github.com/facebookresearch/sam2.git && \
+    pip3 install --break-system-packages --no-deps \
+      git+https://github.com/cvg/LightGlue.git \
+      git+https://github.com/cvg/Hierarchical-Localization.git && \
+    git clone --depth 1 https://github.com/ByteDance-Seed/Depth-Anything-3.git /opt/Depth-Anything-3 && \
+    pip3 install --break-system-packages --no-build-isolation --no-deps -e /opt/Depth-Anything-3
 
-# 4. NVIDIA Difix3D+ (Single-step diffusion 3DGS artifact cleaner)
-RUN git clone --depth 1 https://github.com/nv-tlabs/Difix3D.git /opt/Difix3D
+# 7. NVIDIA Difix3D+ in an isolated venv (/opt/difix_venv) so diffusers==0.25.1 / transformers==4.38.0
+#    required by DifixPipeline never conflict with Grounded-SAM2's transformers>=4.46 in system Python.
+RUN git clone --depth 1 https://github.com/nv-tlabs/Difix3D.git /opt/Difix3D && \
+    python3.12 -m venv /opt/difix_venv && \
+    /opt/difix_venv/bin/pip install --upgrade pip && \
+    /opt/difix_venv/bin/pip install \
+      torch==2.9.1 torchvision==0.24.1 \
+      --index-url https://download.pytorch.org/whl/cu128 && \
+    /opt/difix_venv/bin/pip install \
+      diffusers==0.25.1 transformers==4.38.0 huggingface-hub==0.25.1 peft==0.9.0 \
+      einops accelerate safetensors pillow numpy tqdm imageio
 
-# 5. Niantic SPZ CLI (90% Gaussian Splatting compression)
+# 8. Niantic SPZ CLI (exact CMake flag -DSPZ_BUILD_TOOLS=ON; system zlib1g-dev + libzstd-dev avoid FetchContent 404)
 RUN git clone --depth 1 https://github.com/nianticlabs/spz.git /opt/spz && \
-    cmake -S /opt/spz -B /opt/spz/build -DBUILD_TOOLS=ON -DCMAKE_BUILD_TYPE=Release && \
-    cmake --build /opt/spz/build -j"$(nproc)" && \
-    cp /opt/spz/build/ply_to_spz /usr/local/bin/ 2>/dev/null || true
+    cmake -S /opt/spz -B /opt/spz/build -DSPZ_BUILD_TOOLS=ON -DCMAKE_BUILD_TYPE=Release && \
+    cmake --build /opt/spz/build -j"${MAX_JOBS}" && \
+    cmake --install /opt/spz/build && \
+    command -v ply_to_spz
 
 WORKDIR /workspace/casa3d-pipeline
 COPY . /workspace/casa3d-pipeline
-RUN pip3 install --break-system-packages -e .
+RUN pip3 install --break-system-packages --no-deps -e .
 
+ENV GSPLAT_EXAMPLES=/opt/gsplat/examples
 ENV GSPLAT_TRAINER=/opt/gsplat/examples/simple_trainer.py
 ENV DIFIX_REPO=/opt/Difix3D
+ENV DIFIX_PYTHON=/opt/difix_venv/bin/python
 
 ENTRYPOINT ["casa3d"]
 CMD ["zones"]

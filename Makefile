@@ -1,29 +1,46 @@
 ZONE ?= twin_center_massira
-GPU ?= rtx4090
+GPU ?= gcp_g4
+QUALITY ?=
+TRAINER ?=
+COOKIES ?=
 PORT ?= 8080
 
-.PHONY: help zones estimate plan live osm viewer test clean
+QUALITY_FLAG := $(if $(QUALITY),--quality $(QUALITY),)
+TRAINER_FLAG := $(if $(TRAINER),--trainer $(TRAINER),)
+COOKIES_FLAG := $(if $(COOKIES),--cookies $(COOKIES),)
+
+.PHONY: help zones estimate plan plan-offline live train osm viewer test clean
 
 help:
-	@echo "Casa3D Pipeline — Commandes principales:"
-	@echo "  make zones                   Lister les boulevards pre-configures (Maarif / CFC)"
-	@echo "  make estimate ZONE=...       Estimer VRAM, poids SPZ et cout GPU Cloud"
-	@echo "  make plan ZONE=...           Generer OSM 3D + scripts + viewer manifest (CPU/dry-run)"
-	@echo "  make live ZONE=...           Executer tout le pipeline GPU en mode LIVE"
-	@echo "  make viewer PORT=8080        Servir le visualiseur Web 3D (Spark 2.0 + OSM 3D)"
-	@echo "  make test                    Lancer la suite de tests unitaires"
+	@echo "Casa3D v1.0.0 HYPER-REAL — Commandes principales:"
+	@echo "  make zones                                           Lister les boulevards pre-configures (Maarif / CFC)"
+	@echo "  make estimate ZONE=... GPU=gcp_g4 [QUALITY=ultra]    Estimer VRAM, RAM, disque, SPZ et cout GPU Cloud"
+	@echo "                                                       GPUs: gcp_g4 (96GB+RT), l40s (48GB+RT), h100, a100, gcp_a100_80, rtx4090, gcp_l4"
+	@echo "  make plan ZONE=... [QUALITY=...] [TRAINER=...]       Generer OSM 3D + scripts GPU + manifests Spark 2.4 (CPU/dry-run)"
+	@echo "  make plan-offline ZONE=...                           Idem en mode hors-ligne (reperes Casablanca integres)"
+	@echo "  make live ZONE=... [QUALITY=ultra] [TRAINER=3dgrut] [COOKIES=cookies.txt]"
+	@echo "                                                       Executer tout le pipeline GPU en mode LIVE (Etapes 0 -> 6)"
+	@echo "  make train ZONE=... TRAINER=3dgrut                   Generer le plan d'entrainement (gsplat | 3dgrut | 3dgrt)"
+	@echo "  make viewer PORT=8080                                Servir le visualiseur Web 3D Cinema (Spark 2.4 + Three.js r180)"
+	@echo "  make test                                            Lancer la suite de tests unitaires"
 
 zones:
 	PYTHONPATH=. python3 -m casa3d.cli zones
 
 estimate:
-	PYTHONPATH=. python3 -m casa3d.cli estimate --zone $(ZONE) --gpu $(GPU)
+	PYTHONPATH=. python3 -m casa3d.cli estimate --zone $(ZONE) --gpu $(GPU) $(QUALITY_FLAG)
 
 plan:
-	PYTHONPATH=. python3 -m casa3d.cli run --zone $(ZONE)
+	PYTHONPATH=. python3 -m casa3d.cli run --zone $(ZONE) $(QUALITY_FLAG) $(TRAINER_FLAG) $(COOKIES_FLAG)
+
+plan-offline:
+	PYTHONPATH=. python3 -m casa3d.cli run --zone $(ZONE) --offline $(QUALITY_FLAG) $(TRAINER_FLAG) $(COOKIES_FLAG)
 
 live:
-	PYTHONPATH=. python3 -m casa3d.cli run --zone $(ZONE) --live
+	PYTHONPATH=. python3 -m casa3d.cli run --zone $(ZONE) --live $(QUALITY_FLAG) $(TRAINER_FLAG) $(COOKIES_FLAG)
+
+train:
+	PYTHONPATH=. python3 -m casa3d.cli train --zone $(ZONE) $(QUALITY_FLAG) $(TRAINER_FLAG)
 
 osm:
 	PYTHONPATH=. python3 -m casa3d.cli osm --zone $(ZONE)

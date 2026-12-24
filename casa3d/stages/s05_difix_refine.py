@@ -9,69 +9,720 @@ from pathlib import Path
 from typing import Any
 
 from casa3d.config import ZoneConfig
+from casa3d.geo import wgs84_to_enu
+
+
+def _corridor_frame_enu(zone: ZoneConfig) -> tuple[tuple[float, float, float], tuple[float, float], float]:
+    """Compute the true corridor midpoint, unit axis (ex, ey), and half-length in Casablanca ENU meters."""
+    pts_xy: list[tuple[float, float]] = [(0.0, 0.0)]
+    for lm in zone.landmarks:
+        e, n, _ = wgs84_to_enu(lm.lat, lm.lon, zone.origin_wgs84.alt, zone.origin_wgs84)
+        pts_xy.append((e, n))
+    for preset in zone.camera_presets:
+        pts_xy.append((preset.target_enu[0], preset.target_enu[1]))
+
+    # Find pair of points with maximum horizontal span to lock the true boulevard axis
+    best_a, best_b, best_d = (0.0, 0.0), (1.0, 0.0), 0.0
+    for i in range(len(pts_xy)):
+        for j in range(i + 1, len(pts_xy)):
+            dx = pts_xy[j][0] - pts_xy[i][0]
+            dy = pts_xy[j][1] - pts_xy[i][1]
+            d = math.hypot(dx, dy)
+            if d > best_d:
+                best_a, best_b, best_d = pts_xy[i], pts_xy[j], d
+
+    if best_d < 10.0:
+        axis = (math.sqrt(0.5), math.sqrt(0.5))
+        mid_xy = (0.0, 0.0)
+        half_len = zone.corridor_length_m * 0.45
+    else:
+        axis = ((best_b[0] - best_a[0]) / best_d, (best_b[1] - best_a[1]) / best_d)
+        mid_xy = ((best_a[0] + best_b[0]) * 0.5, (best_a[1] + best_b[1]) * 0.5)
+        half_len = max(best_d * 0.5, zone.corridor_length_m * 0.42)
+
+    mean_z = 28.0
+    if zone.camera_presets:
+        mean_z = sum(p.target_enu[2] for p in zone.camera_presets) / len(zone.camera_presets)
+    return ((mid_xy[0], mid_xy[1], mean_z), axis, half_len)
 
 
 def generate_novel_refinement_cameras(zone: ZoneConfig, num_views: int = 48) -> list[dict[str, Any]]:
-    """Synthesize perturbed sidewalk, oblique mid-height, and aerial-descent views to expose gaps for Difix3D+."""
+    """Synthesize perturbed sidewalk, oblique mid-height, and aerial-bridge views along the true corridor axis."""
     views: list[dict[str, Any]] = []
-    half_len = zone.corridor_length_m * 0.45
-    presets = zone.camera_presets
-    center = presets[0].target_enu if presets else (0.0, 0.0, 28.0)
+    mid_enu, axis, half_len = _corridor_frame_enu(zone)
+    perp = (-axis[1], axis[0])
 
-    # 3 altitude rings: sidewalk lateral shift (3m), mid-facade oblique (22m), aerial-to-street bridge (65m)
+    # 3 altitude rings along the real corridor midpoint:
+    # sidewalk lateral shift (3.2m), mid-facade oblique (24m), aerial-to-street bridge (68m)
     rings = [
-        ("sidewalk_shift", 3.2, 22.0, 0.35),
-        ("facade_oblique", 22.0, 48.0, 0.35),
-        ("aerial_bridge", 68.0, 95.0, 0.30),
+        ("sidewalk_shift", 3.2, 18.0, 0.35, 56.0),
+        ("facade_oblique", 24.0, 42.0, 0.35, 52.0),
+        ("aerial_bridge", 68.0, 88.0, 0.30, 48.0),
     ]
     idx = 0
-    for ring_name, alt_m, radius_m, frac in rings:
+    for ring_name, alt_m, lateral_m, frac, fov_deg in rings:
         count = max(4, int(round(num_views * frac)))
         for k in range(count):
-            t = (k / max(1, count - 1)) * 2.0 - 1.0  # -1..+1 along corridor
+            t = (k / max(1, count - 1)) * 2.0 - 1.0  # -1..+1 along true corridor axis
+            side = 1.0 if (k % 2 == 0) else -1.0
             angle = (k / max(1, count)) * 2.0 * math.pi
-            px = t * half_len * 0.5 + math.cos(angle) * radius_m
-            py = t * half_len * 0.5 + math.sin(angle) * radius_m
+            # Sweep along the corridor with alternating left/right lateral shift + orbital wobble
+            along = t * half_len
+            across = side * lateral_m * (0.75 + 0.25 * math.cos(angle))
+            px = mid_enu[0] + axis[0] * along + perp[0] * across
+            py = mid_enu[1] + axis[1] * along + perp[1] * across
+
+            # Look slightly ahead along the corridor centerline at architectural mid-height
+            look_along = along * 0.72
+            lx = mid_enu[0] + axis[0] * look_along
+            ly = mid_enu[1] + axis[1] * look_along
+            lz = max(6.0, min(62.0, alt_m * 0.58 + 6.0))
+
             views.append(
                 {
                     "view_id": f"difix_{idx:04d}",
                     "ring": ring_name,
                     "position_enu_m": [round(px, 2), round(py, 2), round(alt_m, 2)],
-                    "look_at_enu_m": [round(center[0], 2), round(center[1], 2), round(max(6.0, alt_m * 0.55), 2)],
-                    "fov_deg": 54.0,
+                    "look_at_enu_m": [round(lx, 2), round(ly, 2), round(lz, 2)],
+                    "up_enu": [0.0, 0.0, 1.0],
+                    "fov_deg": fov_deg,
                 }
             )
             idx += 1
     return views
 
 
+DIFIX_WORKER_SCRIPT = r'''#!/usr/bin/env python3
+"""Casa3D Stage 5 GPU Worker: Real NVIDIA Difix3D+ render -> clean -> distill -> ENU export loop.
+
+Subcommands (designed so `clean` runs in isolated /opt/difix_venv with diffusers==0.25.1 while
+`render`, `distill`, and `export-enu` run in main Python 3.12 with gsplat CUDA, avoiding both
+dependency conflicts with Grounded-SAM2 and co-resident VRAM bloat):
+  1. render     — render perturbed corridor views from S4/pass checkpoint + nearest GT reference match.
+  2. clean      — run DifixPipeline.from_pretrained("nvidia/difix_ref", trust_remote_code=True)
+                  with strict prompt "remove degradation" (NEVER src/inference_difix.py --model_name).
+  3. distill    — fine-tune gsplat checkpoint (+5000 steps, 70% masked real views + 30% Difix views @ lambda=0.3).
+  4. export-enu — invert normalize_transform.json back to canonical Casablanca ENU Z-up PLY & write refined_splat.json.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import random
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+from PIL import Image
+
+
+def _look_at_c2w_opencv(pos: np.ndarray, target: np.ndarray, up: np.ndarray) -> np.ndarray:
+    """Build OpenCV camera-to-world 4x4 matrix (+X right, +Y down, +Z forward) from ENU look-at."""
+    fwd = target - pos
+    fwd_norm = float(np.linalg.norm(fwd))
+    if fwd_norm < 1e-6:
+        fwd = np.array([1.0, 0.0, 0.0], dtype=np.float64)
+    else:
+        fwd = fwd / fwd_norm
+    right = np.cross(fwd, up)
+    r_norm = float(np.linalg.norm(right))
+    if r_norm < 1e-6:
+        right = np.cross(fwd, np.array([0.0, 1.0, 0.0], dtype=np.float64))
+        r_norm = float(np.linalg.norm(right))
+    right = right / max(r_norm, 1e-9)
+    down = np.cross(fwd, right)
+    down = down / max(float(np.linalg.norm(down)), 1e-9)
+
+    c2w = np.eye(4, dtype=np.float64)
+    c2w[:3, 0] = right
+    c2w[:3, 1] = down
+    c2w[:3, 2] = fwd
+    c2w[:3, 3] = pos
+    return c2w
+
+
+def _transform_c2w(T: np.ndarray, c2w: np.ndarray) -> np.ndarray:
+    """Apply a Sim(3) 4x4 transform T to a camera-to-world pose while keeping rotation orthonormal."""
+    out = T @ c2w
+    R = out[:3, :3]
+    U, _, Vt = np.linalg.svd(R)
+    R_ortho = U @ Vt
+    if np.linalg.det(R_ortho) < 0:
+        U[:, -1] *= -1.0
+        R_ortho = U @ Vt
+    res = np.eye(4, dtype=np.float64)
+    res[:3, :3] = R_ortho
+    res[:3, 3] = out[:3, 3]
+    return res
+
+
+def _slerp_se3(c2w_a: np.ndarray, c2w_b: np.ndarray, alpha: float) -> np.ndarray:
+    """Smoothly interpolate camera poses from training pose A toward novel target pose B."""
+    from scipy.spatial.transform import Rotation, Slerp
+
+    alpha = float(max(0.0, min(1.0, alpha)))
+    pos = (1.0 - alpha) * c2w_a[:3, 3] + alpha * c2w_b[:3, 3]
+    rots = Rotation.from_matrix(np.stack([c2w_a[:3, :3], c2w_b[:3, :3]], axis=0))
+    r_interp = Slerp([0.0, 1.0], rots)([alpha]).as_matrix()[0]
+    out = np.eye(4, dtype=np.float64)
+    out[:3, :3] = r_interp
+    out[:3, 3] = pos
+    return out
+
+
+def _find_nearest_train_index(train_c2ws: np.ndarray, query_c2w: np.ndarray) -> int:
+    """Match nearest ground-truth training reference view by translation distance + viewing direction."""
+    q_pos = query_c2w[:3, 3]
+    q_fwd = query_c2w[:3, 2]
+    q_fwd = q_fwd / max(float(np.linalg.norm(q_fwd)), 1e-9)
+
+    t_pos = train_c2ws[:, :3, 3]
+    t_fwd = train_c2ws[:, :3, 2]
+    t_fwd = t_fwd / np.maximum(np.linalg.norm(t_fwd, axis=-1, keepdims=True), 1e-9)
+
+    dists = np.linalg.norm(t_pos - q_pos[None, :], axis=-1)
+    scale = max(float(np.median(dists)), 1e-3)
+    ang_pen = 1.0 - np.clip(np.sum(t_fwd * q_fwd[None, :], axis=-1), -1.0, 1.0)
+    score = (dists / scale) + 0.35 * ang_pen
+    return int(np.argmin(score))
+
+
+def _load_parser_and_norm(colmap_dir: Path, norm_tf_path: Path | None):
+    if norm_tf_path and norm_tf_path.is_file():
+        meta = json.loads(norm_tf_path.read_text(encoding="utf-8"))
+        T_norm = np.asarray(meta.get("transform_4x4", np.eye(4).tolist()), dtype=np.float64)
+        normalize = bool(meta.get("normalize_world_space", True))
+    else:
+        T_norm = np.eye(4, dtype=np.float64)
+        normalize = True
+
+    from colmap_casa3d import Parser  # type: ignore[import-not-found]
+
+    parser = Parser(data_dir=str(colmap_dir), factor=1, normalize=normalize, test_every=8, load_exposure=False)
+    if norm_tf_path is None or not norm_tf_path.is_file():
+        T_norm = parser.transform.astype(np.float64)
+    return parser, T_norm
+
+
+def _build_K(width: int, height: int, fov_deg: float) -> np.ndarray:
+    fx = (width * 0.5) / math.tan(math.radians(fov_deg) * 0.5)
+    return np.array(
+        [[fx, 0.0, width * 0.5], [0.0, fx, height * 0.5], [0.0, 0.0, 1.0]],
+        dtype=np.float64,
+    )
+
+
+def cmd_render(args: argparse.Namespace) -> None:
+    import torch
+    from gsplat.rendering import rasterization
+
+    latest = json.loads(Path(args.latest_splat_json).read_text(encoding="utf-8"))
+    ckpt_path = Path(args.ckpt) if args.ckpt else Path(latest["checkpoint_path"])
+    if not ckpt_path.is_file():
+        raise FileNotFoundError(f"Checkpoint not found for Difix3D+ render: {ckpt_path}")
+
+    norm_tf_path = Path(latest["normalize_transform"]) if latest.get("normalize_transform") else None
+    parser, T_norm = _load_parser_and_norm(Path(args.colmap_dir), norm_tf_path)
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    ckpt = torch.load(str(ckpt_path), map_location=device, weights_only=False)
+    splats = ckpt["splats"]
+    means = splats["means"].to(device)
+    quats = splats["quats"].to(device)
+    scales = torch.exp(splats["scales"].to(device))
+    opacities = torch.sigmoid(splats["opacities"].to(device))
+    colors = torch.cat([splats["sh0"].to(device), splats["shN"].to(device)], dim=1)
+    sh_degree = int(round(math.sqrt(colors.shape[1]) - 1))
+
+    with_ut = bool(latest.get("with_ut", True))
+    with_eval3d = bool(latest.get("with_eval3d", True))
+
+    traj_data = json.loads(Path(args.trajectories_json).read_text(encoding="utf-8"))
+    views = traj_data.get("views", [])
+    train_indices = np.arange(len(parser.image_names))
+    train_indices = train_indices[train_indices % parser.test_every != 0]
+    train_c2ws = parser.camtoworlds[train_indices]
+
+    render_dir = Path(args.render_dir)
+    clean_dir = Path(args.clean_dir)
+    render_dir.mkdir(parents=True, exist_ok=True)
+    clean_dir.mkdir(parents=True, exist_ok=True)
+
+    # Progressive shift: pass 1 interpolates 45% from nearest real view -> target; final pass reaches 100%
+    shift_alpha = min(1.0, 0.35 + 0.65 * (args.pass_idx / max(1, args.total_passes)))
+    W, H = int(args.width), int(args.height)
+    pairs: list[dict[str, Any]] = []
+
+    with torch.inference_mode():
+        for view in views:
+            pos_enu = np.asarray(view["position_enu_m"], dtype=np.float64)
+            tgt_enu = np.asarray(view["look_at_enu_m"], dtype=np.float64)
+            up_enu = np.asarray(view.get("up_enu", [0.0, 0.0, 1.0]), dtype=np.float64)
+            fov = float(view.get("fov_deg", 52.0))
+
+            c2w_enu = _look_at_c2w_opencv(pos_enu, tgt_enu, up_enu)
+            c2w_target = _transform_c2w(T_norm, c2w_enu)
+            ref_local_idx = _find_nearest_train_index(train_c2ws, c2w_target)
+            ref_global_idx = int(train_indices[ref_local_idx])
+            ref_c2w = train_c2ws[ref_local_idx]
+            ref_img_path = parser.image_paths[ref_global_idx]
+
+            c2w_novel = _slerp_se3(ref_c2w, c2w_target, shift_alpha)
+            K = _build_K(W, H, fov)
+
+            viewmat = torch.from_numpy(np.linalg.inv(c2w_novel)).float().to(device)[None]
+            K_t = torch.from_numpy(K).float().to(device)[None]
+            rendered, _, _ = rasterization(
+                means=means,
+                quats=quats,
+                scales=scales,
+                opacities=opacities,
+                colors=colors,
+                viewmats=viewmat,
+                Ks=K_t,
+                width=W,
+                height=H,
+                sh_degree=sh_degree,
+                packed=True,
+                with_ut=with_ut,
+                with_eval3d=with_eval3d,
+            )
+            rgb = (rendered[0].clamp(0.0, 1.0).cpu().numpy() * 255.0).astype(np.uint8)
+            out_png = render_dir / f"{view['view_id']}.png"
+            Image.fromarray(rgb).save(out_png)
+
+            pairs.append(
+                {
+                    "view_id": view["view_id"],
+                    "ring": view.get("ring", "corridor"),
+                    "rendered_path": str(out_png),
+                    "ref_image_path": str(ref_img_path),
+                    "cleaned_path": str(clean_dir / f"{view['view_id']}.png"),
+                    "camtoworld_norm_4x4": c2w_novel.tolist(),
+                    "K_3x3": K.tolist(),
+                    "width": W,
+                    "height": H,
+                }
+            )
+
+    pairs_path = Path(args.pairs_json)
+    pairs_path.parent.mkdir(parents=True, exist_ok=True)
+    pairs_path.write_text(json.dumps({"pass_idx": args.pass_idx, "pairs": pairs}, indent=2), encoding="utf-8")
+    print(f"[Difix3D+ render] Pass {args.pass_idx}/{args.total_passes}: rendered {len(pairs)} novel views -> {render_dir}")
+
+
+def cmd_clean(args: argparse.Namespace) -> None:
+    import torch
+
+    difix_src = Path(args.difix_repo) / "src"
+    if difix_src.is_dir() and str(difix_src) not in sys.path:
+        sys.path.insert(0, str(difix_src))
+
+    from pipeline_difix import DifixPipeline  # type: ignore[import-not-found]
+
+    pairs_payload = json.loads(Path(args.pairs_json).read_text(encoding="utf-8"))
+    pairs = pairs_payload.get("pairs", [])
+    if not pairs:
+        raise RuntimeError(f"No rendered pairs found in {args.pairs_json}")
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    print(f"[Difix3D+ clean] Loading {args.model_id} via DifixPipeline on {device}...")
+    pipe = DifixPipeline.from_pretrained(args.model_id, trust_remote_code=True)
+    pipe.set_progress_bar_config(disable=True)
+    pipe.to(device)
+
+    # Strict official trigger prompt — do NOT add city descriptions that cause hallucination!
+    prompt = "remove degradation"
+    with torch.inference_mode():
+        for idx, item in enumerate(pairs, start=1):
+            in_img = Image.open(item["rendered_path"]).convert("RGB")
+            ref_img = Image.open(item["ref_image_path"]).convert("RGB")
+            w, h = in_img.size
+            w8, h8 = max(64, (w // 8) * 8), max(64, (h // 8) * 8)
+            if (w, h) != (w8, h8):
+                in_img = in_img.resize((w8, h8), Image.BICUBIC)
+            if ref_img.size != (w8, h8):
+                ref_img = ref_img.resize((w8, h8), Image.BICUBIC)
+
+            cleaned = pipe(
+                prompt=prompt,
+                image=in_img,
+                ref_image=ref_img,
+                num_inference_steps=1,
+                timesteps=[199],
+                guidance_scale=0.0,
+            ).images[0]
+            out_path = Path(item["cleaned_path"])
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            cleaned.save(out_path)
+            if idx % 20 == 0 or idx == len(pairs):
+                print(f"[Difix3D+ clean] Cleaned {idx}/{len(pairs)} views")
+
+
+def cmd_distill(args: argparse.Namespace) -> None:
+    import torch
+    import torch.nn.functional as F
+    from colmap_casa3d import Dataset  # type: ignore[import-not-found]
+    from gsplat import export_splats
+    from gsplat.losses import l1_loss, opacity_reg_loss, scale_reg_loss, ssim_loss
+    from gsplat.rendering import rasterization
+
+    latest = json.loads(Path(args.latest_splat_json).read_text(encoding="utf-8"))
+    ckpt_in = Path(args.ckpt_in) if args.ckpt_in else Path(latest["checkpoint_path"])
+    norm_tf_path = Path(latest["normalize_transform"]) if latest.get("normalize_transform") else None
+    parser, _ = _load_parser_and_norm(Path(args.colmap_dir), norm_tf_path)
+    trainset = Dataset(parser, split="train", load_depths=False)
+
+    # Gather all cleaned novel views accumulated across passes 1..pass_idx
+    novel_items: list[dict[str, Any]] = []
+    for pf in sorted(Path(args.refine_dir).glob("pairs_pass_*.json")):
+        payload = json.loads(pf.read_text(encoding="utf-8"))
+        for item in payload.get("pairs", []):
+            if Path(item["cleaned_path"]).is_file():
+                novel_items.append(item)
+    if not novel_items:
+        raise RuntimeError("No cleaned Difix3D+ novel images found for distillation.")
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    ckpt = torch.load(str(ckpt_in), map_location=device, weights_only=False)
+    raw_splats = ckpt["splats"]
+    params = torch.nn.ParameterDict({
+        k: torch.nn.Parameter(v.to(device).float()) for k, v in raw_splats.items()
+    })
+
+    scene_scale = float(parser.scene_scale * 1.1)
+    # Conservative fine-tuning LRs to sharpen novel views & erase floaters without drifting global geometry
+    lr_map = {
+        "means": 3.0e-5 * scene_scale,
+        "scales": 1.5e-3,
+        "quats": 5.0e-4,
+        "opacities": 2.0e-2,
+        "sh0": 1.0e-3,
+        "shN": 5.0e-5,
+    }
+    optimizer = torch.optim.Adam(
+        [{"params": [params[k]], "lr": lr_map.get(k, 1e-4), "name": k} for k in params.keys()],
+        eps=1e-15,
+    )
+
+    with_ut = bool(latest.get("with_ut", True))
+    with_eval3d = bool(latest.get("with_eval3d", True))
+    sh_degree = int(round(math.sqrt(params["sh0"].shape[1] + params["shN"].shape[1]) - 1))
+    steps = int(args.distill_steps)
+    novel_lambda = float(args.novel_data_lambda)
+    novel_prob = float(args.novel_sample_prob)
+    sky_alpha_lambda = float(args.sky_alpha_lambda)
+
+    print(
+        f"[Difix3D+ distill] Pass {args.pass_idx}: {steps} steps on {len(params['means'])} splats "
+        f"({len(trainset)} real + {len(novel_items)} Difix views, lambda={novel_lambda})"
+    )
+
+    for step in range(steps):
+        use_novel = random.random() < novel_prob
+        if use_novel:
+            item = random.choice(novel_items)
+            pil_img = Image.open(item["cleaned_path"]).convert("RGB")
+            pixels = torch.from_numpy(np.asarray(pil_img, dtype=np.float32) / 255.0).to(device)[None]
+            c2w = torch.tensor(item["camtoworld_norm_4x4"], dtype=torch.float32, device=device)[None]
+            K = torch.tensor(item["K_3x3"], dtype=torch.float32, device=device)[None]
+            H, W = pixels.shape[1], pixels.shape[2]
+            mask = None
+            sky_mask = None
+        else:
+            sample = trainset[random.randrange(len(trainset))]
+            pixels = (sample["image"].to(device).float() / 255.0)[None]
+            c2w = sample["camtoworld"].to(device)[None]
+            K = sample["K"].to(device)[None]
+            H, W = pixels.shape[1], pixels.shape[2]
+            mask = sample["mask"].to(device)[None] if "mask" in sample else None
+            sky_mask = sample["sky_mask"].to(device)[None] if "sky_mask" in sample else None
+
+        colors_sh = torch.cat([params["sh0"], params["shN"]], dim=1)
+        renders, alphas, _ = rasterization(
+            means=params["means"],
+            quats=params["quats"],
+            scales=torch.exp(params["scales"]),
+            opacities=torch.sigmoid(params["opacities"]),
+            colors=colors_sh,
+            viewmats=torch.linalg.inv(c2w),
+            Ks=K,
+            width=W,
+            height=H,
+            sh_degree=sh_degree,
+            packed=True,
+            with_ut=with_ut,
+            with_eval3d=with_eval3d,
+        )
+
+        if not use_novel and sky_alpha_lambda > 0.0:
+            bkgd = torch.rand(1, 3, device=device)
+            renders = renders + bkgd * (1.0 - alphas)
+
+        if mask is not None and mask.any():
+            l1 = l1_loss(renders[mask], pixels[mask]).mean()
+            ssim = ssim_loss(
+                (renders * mask[..., None]).permute(0, 3, 1, 2),
+                (pixels * mask[..., None]).permute(0, 3, 1, 2),
+            )
+        else:
+            l1 = l1_loss(renders, pixels).mean()
+            ssim = ssim_loss(renders.permute(0, 3, 1, 2), pixels.permute(0, 3, 1, 2))
+
+        loss = 0.8 * l1 + 0.2 * ssim
+        if use_novel:
+            loss = loss * novel_lambda
+        elif sky_mask is not None and sky_alpha_lambda > 0.0 and sky_mask.any():
+            loss = loss + sky_alpha_lambda * alphas.squeeze(-1)[sky_mask].mean()
+
+        loss = loss + 0.005 * opacity_reg_loss(params["opacities"]) + 0.005 * scale_reg_loss(params["scales"])
+        loss.backward()
+        optimizer.step()
+        optimizer.zero_grad(set_to_none=True)
+
+        if (step + 1) % 500 == 0 or (step + 1) == steps:
+            print(f"[Difix3D+ distill] Pass {args.pass_idx} step {step + 1}/{steps} loss={loss.item():.4f}")
+
+    ckpt_out = Path(args.ckpt_out)
+    ply_out = Path(args.ply_out)
+    ckpt_out.parent.mkdir(parents=True, exist_ok=True)
+    ply_out.parent.mkdir(parents=True, exist_ok=True)
+
+    torch.save(
+        {
+            "step": int(ckpt.get("step", 0)) + steps,
+            "pass_idx": args.pass_idx,
+            "splats": {k: v.detach().cpu() for k, v in params.items()},
+        },
+        str(ckpt_out),
+    )
+    export_splats(
+        means=params["means"].detach(),
+        scales=params["scales"].detach(),
+        quats=params["quats"].detach(),
+        opacities=params["opacities"].detach(),
+        sh0=params["sh0"].detach(),
+        shN=params["shN"].detach(),
+        format="ply",
+        save_to=str(ply_out),
+    )
+    print(f"[Difix3D+ distill] Saved checkpoint -> {ckpt_out} and normalized PLY -> {ply_out}")
+
+
+def cmd_export_enu(args: argparse.Namespace) -> None:
+    latest = json.loads(Path(args.latest_splat_json).read_text(encoding="utf-8"))
+    norm_tf = latest.get("normalize_transform")
+    invert_script = Path(args.invert_script)
+    in_ply = Path(args.input_ply)
+    out_ply = Path(args.output_ply)
+
+    if invert_script.is_file() and norm_tf and Path(norm_tf).is_file():
+        subprocess.run(
+            [
+                sys.executable,
+                str(invert_script),
+                "--input-ply",
+                str(in_ply),
+                "--output-ply",
+                str(out_ply),
+                "--transform-json",
+                str(norm_tf),
+            ],
+            check=True,
+        )
+    else:
+        out_ply.parent.mkdir(parents=True, exist_ok=True)
+        out_ply.write_bytes(in_ply.read_bytes())
+
+    manifest = {
+        "zone_id": args.zone_id,
+        "ply_path": str(out_ply),
+        "raw_normalized_ply_path": str(in_ply),
+        "checkpoint_path": str(args.checkpoint_path),
+        "coordinate_frame": "enu_z_up",
+        "passes_completed": int(args.passes),
+        "difix_model": args.model_id,
+        "prompt": "remove degradation",
+    }
+    manifest_path = Path(args.refined_manifest)
+    manifest_path.write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"[Difix3D+ export-enu] Canonical ENU Z-up refined PLY -> {out_ply} (manifest: {manifest_path})")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    p_ren = sub.add_parser("render")
+    p_ren.add_argument("--latest-splat-json", required=True)
+    p_ren.add_argument("--ckpt", default=None)
+    p_ren.add_argument("--colmap-dir", required=True)
+    p_ren.add_argument("--trajectories-json", required=True)
+    p_ren.add_argument("--render-dir", required=True)
+    p_ren.add_argument("--clean-dir", required=True)
+    p_ren.add_argument("--pairs-json", required=True)
+    p_ren.add_argument("--pass-idx", type=int, required=True)
+    p_ren.add_argument("--total-passes", type=int, required=True)
+    p_ren.add_argument("--width", type=int, default=1024)
+    p_ren.add_argument("--height", type=int, default=576)
+
+    p_cln = sub.add_parser("clean")
+    p_cln.add_argument("--difix-repo", default="/opt/Difix3D")
+    p_cln.add_argument("--model-id", default="nvidia/difix_ref")
+    p_cln.add_argument("--pairs-json", required=True)
+
+    p_dst = sub.add_parser("distill")
+    p_dst.add_argument("--latest-splat-json", required=True)
+    p_dst.add_argument("--ckpt-in", default=None)
+    p_dst.add_argument("--colmap-dir", required=True)
+    p_dst.add_argument("--refine-dir", required=True)
+    p_dst.add_argument("--pass-idx", type=int, required=True)
+    p_dst.add_argument("--distill-steps", type=int, default=5000)
+    p_dst.add_argument("--novel-data-lambda", type=float, default=0.3)
+    p_dst.add_argument("--novel-sample-prob", type=float, default=0.30)
+    p_dst.add_argument("--sky-alpha-lambda", type=float, default=0.05)
+    p_dst.add_argument("--ckpt-out", required=True)
+    p_dst.add_argument("--ply-out", required=True)
+
+    p_exp = sub.add_parser("export-enu")
+    p_exp.add_argument("--zone-id", required=True)
+    p_exp.add_argument("--latest-splat-json", required=True)
+    p_exp.add_argument("--invert-script", required=True)
+    p_exp.add_argument("--input-ply", required=True)
+    p_exp.add_argument("--output-ply", required=True)
+    p_exp.add_argument("--checkpoint-path", required=True)
+    p_exp.add_argument("--passes", type=int, required=True)
+    p_exp.add_argument("--model-id", default="nvidia/difix_ref")
+    p_exp.add_argument("--refined-manifest", required=True)
+
+    args = p.parse_args()
+    if args.cmd == "render":
+        cmd_render(args)
+    elif args.cmd == "clean":
+        cmd_clean(args)
+    elif args.cmd == "distill":
+        cmd_distill(args)
+    elif args.cmd == "export-enu":
+        cmd_export_enu(args)
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
 DIFIX_LOOP_SCRIPT = '''#!/usr/bin/env bash
 set -euo pipefail
 
-# Casa3D Stage 5 — Raffinage Generatif NVIDIA Difix3D+ / Fixer (Diffusion 1-etape -> Distillation 3D)
-# Supprime les floaters et reconstruit les zones sous-contraintes (hauts de facades, angles morts YouTube)
+# Casa3D Stage 5 — Real NVIDIA Difix3D+ Progressive Render -> Clean -> 3D Distillation -> ENU Export
+# Uses isolated /opt/difix_venv for DifixPipeline (diffusers==0.25.1) so Grounded-SAM2/transformers>=4.42
+# never clash and Difix VRAM is completely released before 3D distillation.
 
 SPLATS_DIR="{splats_dir}"
 REFINE_DIR="{refine_dir}"
+COLMAP_DIR="{colmap_dir}"
+WORKER="{worker_path}"
+TRAJ_JSON="{traj_path}"
+LATEST_JSON="{latest_json}"
+INVERT_SCRIPT="{invert_script}"
+REFINED_MANIFEST="{refined_manifest}"
+FINAL_ENU_PLY="{final_enu_ply}"
 PASSES={passes}
+DIFIX_MODEL="{difix_model}"
 DIFIX_REPO="${{DIFIX_REPO:-/opt/Difix3D}}"
+GSPLAT_EXAMPLES="${{GSPLAT_EXAMPLES:-/opt/gsplat/examples}}"
+PATCHED_DIR="$SPLATS_DIR/trainer_casa3d"
+DIFIX_PYTHON="${{DIFIX_PYTHON:-/opt/difix_venv/bin/python}}"
+if [ ! -x "$DIFIX_PYTHON" ]; then
+  DIFIX_PYTHON="python3"
+fi
 
-mkdir -p "$REFINE_DIR/novel_renders" "$REFINE_DIR/difix_cleaned"
+export PYTHONPATH="$PATCHED_DIR:$GSPLAT_EXAMPLES:${{PYTHONPATH:-}}"
+mkdir -p "$REFINE_DIR/novel_renders" "$REFINE_DIR/difix_cleaned" "$REFINE_DIR/ckpts" "$REFINE_DIR/ply"
+
+CUR_CKPT=""
+FINAL_NORM_PLY=""
+FINAL_CKPT=""
 
 for pass in $(seq 1 "$PASSES"); do
-  echo ">>> [Difix3D+] Passe generative $pass / $PASSES"
-  # 1) Rendu des vues perturbees depuis le checkpoint courant gsplat
-  # 2) Nettoyage diffusion 1-step conditionne par la vue YouTube de reference la plus proche:
-  python3 "$DIFIX_REPO/src/inference_difix.py" \\
-    --model_name "{difix_model}" \\
-    --input_image "$REFINE_DIR/novel_renders/pass_${{pass}}" \\
-    --ref_image "{workdir}/01_ingest/images" \\
-    --output_dir "$REFINE_DIR/difix_cleaned/pass_${{pass}}" \\
-    --prompt "remove degradation, photorealistic urban architecture in Casablanca Morocco"
+  echo ">>> [Difix3D+] Progressive pass $pass / $PASSES"
+  PAIRS_JSON="$REFINE_DIR/pairs_pass_${{pass}}.json"
+  RENDER_DIR="$REFINE_DIR/novel_renders/pass_${{pass}}"
+  CLEAN_DIR="$REFINE_DIR/difix_cleaned/pass_${{pass}}"
+  NEXT_CKPT="$REFINE_DIR/ckpts/ckpt_pass_${{pass}}.pt"
+  NEXT_PLY="$REFINE_DIR/ply/point_cloud_pass_${{pass}}.ply"
 
-  # 3) Distillation 3D: re-entrainement court (+5000 steps) en mixant vues reelles YouTube + vues Difix3D+
-  echo ">>> Distillation 3D passee $pass prete pour gsplat fine-tune (+5000 steps)"
+  CKPT_ARGS=()
+  if [ -n "$CUR_CKPT" ]; then
+    CKPT_ARGS=(--ckpt "$CUR_CKPT")
+  fi
+
+  # 1) Render perturbed corridor views from S4/pass checkpoint + nearest real reference view match
+  python3 "$WORKER" render \\
+    --latest-splat-json "$LATEST_JSON" \\
+    "${{CKPT_ARGS[@]}}" \\
+    --colmap-dir "$COLMAP_DIR" \\
+    --trajectories-json "$TRAJ_JSON" \\
+    --render-dir "$RENDER_DIR" \\
+    --clean-dir "$CLEAN_DIR" \\
+    --pairs-json "$PAIRS_JSON" \\
+    --pass-idx "$pass" \\
+    --total-passes "$PASSES" \\
+    --width 1024 \\
+    --height 576
+
+  # 2) Single-step diffusion cleaning via DifixPipeline ("nvidia/difix_ref", strict prompt "remove degradation")
+  "$DIFIX_PYTHON" "$WORKER" clean \\
+    --difix-repo "$DIFIX_REPO" \\
+    --model-id "$DIFIX_MODEL" \\
+    --pairs-json "$PAIRS_JSON"
+
+  # 3) 3D Distillation (+5000 steps mixing 70% real masked views + 30% cleaned Difix views @ lambda=0.3)
+  DISTILL_IN_ARGS=()
+  if [ -n "$CUR_CKPT" ]; then
+    DISTILL_IN_ARGS=(--ckpt-in "$CUR_CKPT")
+  fi
+  python3 "$WORKER" distill \\
+    --latest-splat-json "$LATEST_JSON" \\
+    "${{DISTILL_IN_ARGS[@]}}" \\
+    --colmap-dir "$COLMAP_DIR" \\
+    --refine-dir "$REFINE_DIR" \\
+    --pass-idx "$pass" \\
+    --distill-steps 5000 \\
+    --novel-data-lambda 0.3 \\
+    --novel-sample-prob 0.30 \\
+    --sky-alpha-lambda 0.05 \\
+    --ckpt-out "$NEXT_CKPT" \\
+    --ply-out "$NEXT_PLY"
+
+  CUR_CKPT="$NEXT_CKPT"
+  FINAL_CKPT="$NEXT_CKPT"
+  FINAL_NORM_PLY="$NEXT_PLY"
 done
+
+# 4) Invert normalize_transform back to canonical Casablanca ENU Z-up PLY & write refined_splat.json for Stage 6
+python3 "$WORKER" export-enu \\
+  --zone-id "{zone_id}" \\
+  --latest-splat-json "$LATEST_JSON" \\
+  --invert-script "$INVERT_SCRIPT" \\
+  --input-ply "$FINAL_NORM_PLY" \\
+  --output-ply "$FINAL_ENU_PLY" \\
+  --checkpoint-path "$FINAL_CKPT" \\
+  --passes "$PASSES" \\
+  --model-id "$DIFIX_MODEL" \\
+  --refined-manifest "$REFINED_MANIFEST"
+
+# Optional Alternative: NVIDIA Fixer (nv-tlabs/Fixer, Cosmos-Predict2 0.6B, Apache-2.0, unconditioned nocond).
+# Requires nvcr.io/nvidia/cosmos/cosmos-predict2-container:1.2 + hf download nvidia/Fixer --local-dir models:
+#   docker run --gpus=all --ipc=host -v "$REFINE_DIR:/work/data" fixer-cosmos-env \\
+#     python /work/src/inference_pretrained_model.py \\
+#       --model /work/models/pretrained/pretrained_fixer.pkl \\
+#       --input /work/data/novel_renders/pass_1 --output /work/data/difix_cleaned/pass_1 --timestep 250
 '''
 
 
@@ -81,29 +732,66 @@ def run_difix_refine(
     *,
     dry_run: bool = True,
 ) -> dict[str, Any]:
-    """Generate novel refinement trajectories and NVIDIA Difix3D+ / Fixer refinement loop script."""
+    """Generate corridor-aligned novel trajectories, real Difix3D+ worker, loop script, and Stage 6 manifest."""
     refine_dir = workdir / "05_difix_refine"
     refine_dir.mkdir(parents=True, exist_ok=True)
+    splats_dir = workdir / "04_splats"
 
     novel_views = generate_novel_refinement_cameras(zone, num_views=zone.pipeline.difix_novel_views)
     traj_path = refine_dir / "novel_trajectories.json"
     traj_path.write_text(
-        json.dumps({"zone_id": zone.zone_id, "views": novel_views}, indent=2, ensure_ascii=False),
+        json.dumps({"zone_id": zone.zone_id, "coordinate_frame": "enu_z_up", "views": novel_views}, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
+
+    worker_path = refine_dir / "difix3d_worker.py"
+    worker_path.write_text(DIFIX_WORKER_SCRIPT, encoding="utf-8")
+    worker_path.chmod(0o755)
+
+    final_enu_ply = refine_dir / f"{zone.zone_id}_refined_enu_z_up.ply"
+    final_norm_ply = refine_dir / "ply" / f"point_cloud_pass_{zone.pipeline.difix_passes}.ply"
+    final_ckpt = refine_dir / "ckpts" / f"ckpt_pass_{zone.pipeline.difix_passes}.pt"
+    refined_manifest = refine_dir / "refined_splat.json"
 
     script_path = refine_dir / "run_difix3d_loop.sh"
     script_path.write_text(
         DIFIX_LOOP_SCRIPT.format(
-            splats_dir=workdir / "04_splats",
+            zone_id=zone.zone_id,
+            splats_dir=splats_dir,
             refine_dir=refine_dir,
+            colmap_dir=workdir / "03_poses",
+            worker_path=worker_path,
+            traj_path=traj_path,
+            latest_json=splats_dir / "latest_splat.json",
+            invert_script=splats_dir / "invert_normalize_ply.py",
+            refined_manifest=refined_manifest,
+            final_enu_ply=final_enu_ply,
             passes=zone.pipeline.difix_passes,
             difix_model=zone.pipeline.difix_model,
-            workdir=workdir,
         ),
         encoding="utf-8",
     )
     script_path.chmod(0o755)
+
+    # Pre-write Stage 5 -> Stage 6 contract manifest (overwritten with live results on GPU execution)
+    refined_manifest.write_text(
+        json.dumps(
+            {
+                "zone_id": zone.zone_id,
+                "ply_path": str(final_enu_ply),
+                "raw_normalized_ply_path": str(final_norm_ply),
+                "checkpoint_path": str(final_ckpt),
+                "coordinate_frame": "enu_z_up",
+                "passes_planned": zone.pipeline.difix_passes,
+                "passes_completed": 0,
+                "difix_model": zone.pipeline.difix_model,
+                "prompt": "remove degradation",
+            },
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
 
     executed = False
     if not dry_run:
@@ -115,11 +803,17 @@ def run_difix_refine(
         "dry_run": dry_run,
         "executed": executed,
         "model": zone.pipeline.difix_model,
-        "alternative_model": "nv-tlabs/Fixer (Cosmos urban street single-step diffusion)",
+        "prompt": "remove degradation",
+        "alternative_model": "nv-tlabs/Fixer (Cosmos-Predict2 0.6B, cosmos-predict2-container:1.2, --timestep 250, unconditioned)",
         "passes": zone.pipeline.difix_passes,
+        "distill_steps_per_pass": 5000,
+        "novel_data_lambda": 0.3,
         "novel_views_planned": len(novel_views),
         "trajectories_file": str(traj_path),
+        "worker_script": str(worker_path),
         "script": str(script_path),
+        "refined_splat_manifest": str(refined_manifest),
+        "expected_refined_ply": str(final_enu_ply),
     }
     (refine_dir / "difix_report.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"

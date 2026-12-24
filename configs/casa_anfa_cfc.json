@@ -150,21 +150,30 @@
       "person",
       "pedestrian",
       "construction crane",
-      "windshield",
-      "sky"
+      "car hood",
+      "dashboard",
+      "wiper",
+      "a-pillar",
+      "side mirror",
+      "watermark"
     ],
     "mask_dilation_px": 12,
-    "sfm_backend": "glomap",
+    "sfm_backend": "colmap_global",
+    "feature_matcher": "hloc_aliked_lightglue",
     "pose_init_model": "vggt",
+    "trainer_backend": "gsplat",
     "gsplat_strategy": "mcmc",
     "gsplat_max_splats": 4000000,
     "gsplat_steps": 30000,
     "enable_3dgut": true,
     "enable_ppisp": true,
     "enable_depth_loss": true,
+    "enable_da3_depth": true,
+    "enable_sky_alpha_loss": true,
+    "coarse_to_fine": true,
     "difix_passes": 2,
     "difix_model": "nvidia/difix_ref",
-    "export_formats": ["ply", "spz", "compressed_ply", "3dtiles"]
+    "export_formats": ["ply", "spz", "rad", "3dtiles"]
   },
   "camera_presets": [
     {

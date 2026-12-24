@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "casa3d"
-version = "0.1.0"
-description = "Pipeline 2026 de reconstruction 3D hyper-réaliste de Casablanca (Maarif & Anfa) en Gaussian Splatting (3DGUT + PPISP + Difix3D+ + Spark 2.0)"
+version = "1.0.0"
+description = "Pipeline 2026 HYPER-REAL de reconstruction 3D de Casablanca (Maarif & Anfa) en Gaussian Splatting (hloc + COLMAP 4.2 + 3DGUT/3DGRUT + PPISP + DA3 + Difix3D+ + Spark 2.4)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
@@ -13,19 +13,20 @@ dependencies = []
 [project.optional-dependencies]
 cpu = [
     "numpy>=1.26",
+    "scipy>=1.13",
     "pillow>=10.0",
     "opencv-python-headless>=4.10",
     "yt-dlp>=2025.1.0",
     "requests>=2.32",
 ]
 gpu = [
-    "torch>=2.7.0",
-    "torchvision>=0.22.0",
+    "torch>=2.9.1",
+    "torchvision>=0.24.1",
     "gsplat @ git+https://github.com/nerfstudio-project/gsplat.git",
-    "transformers>=4.49.0",
-    "diffusers>=0.32.0",
+    "transformers>=4.46.0",
     "accelerate>=1.2.0",
     "plyfile>=1.1",
+    "h5py>=3.10",
 ]
 
 [project.scripts]

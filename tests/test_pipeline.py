@@ -1,41 +1,116 @@
-"""Comprehensive automated tests for Casa3D Casablanca 3DGS pipeline."""
+"""Comprehensive automated tests for Casa3D v1.0.0 HYPER-REAL Casablanca 3DGS pipeline."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import math
+import py_compile
+import re
+import struct
 import tempfile
 import unittest
 from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from casa3d.cli import main as cli_main
+import casa3d
+from casa3d.cli import _apply_quality_override, main as cli_main
 from casa3d.config import list_zones, load_zone_config
-from casa3d.estimator import estimate_build
+from casa3d.estimator import GPU_PROFILES, estimate_build
 from casa3d.geo import (
+    Sim3Transform,
+    apply_sim3_to_colmap_sparse,
     enu_to_ecef_matrix_column_major,
+    estimate_sim3_ransac,
     estimate_sim3_umeyama,
     wgs84_to_enu,
 )
-from casa3d.stages.s01_video_ingest import compute_image_metrics, score_and_select_frames
+from casa3d.stages.s01_video_ingest import (
+    build_mapillary_v4_query_url,
+    build_wikimedia_geosearch_url,
+    compute_image_metrics,
+    run_video_ingest,
+    score_and_select_frames,
+)
+from casa3d.stages.s02_dynamic_mask import run_dynamic_mask
+from casa3d.stages.s03_pose_align import run_pose_align
+from casa3d.stages.s04_train_3dgut import build_gsplat_command, run_train_3dgut
+from casa3d.stages.s05_difix_refine import run_difix_refine
+from casa3d.stages.s06_export_tiles import resolve_input_ply, run_export_tiles
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _draw_sharp_facade(path: Path, shift_x: int = 0) -> None:
+    """Create a crisp high-contrast synthetic architectural frame."""
+    im = Image.new("RGB", (320, 180), (160, 170, 180))
+    draw = ImageDraw.Draw(im)
+    for x in range(shift_x, 320, 12):
+        draw.rectangle([x, 10, x + 5, 170], fill=(25, 30, 35))
+    for y in range(0, 180, 14):
+        draw.line([(0, y), (320, y)], fill=(235, 235, 235), width=2)
+    im.save(path)
+
+
+def _qvec_to_rotmat(q: tuple[float, float, float, float]) -> list[list[float]]:
+    qw, qx, qy, qz = q
+    return [
+        [1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy - qw * qz), 2 * (qx * qz + qw * qy)],
+        [2 * (qx * qy + qw * qz), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz - qw * qx)],
+        [2 * (qx * qz - qw * qy), 2 * (qy * qz + qw * qx), 1 - 2 * (qx * qx + qy * qy)],
+    ]
+
+
+def _camera_center_from_colmap(
+    q: tuple[float, float, float, float],
+    t: tuple[float, float, float],
+) -> tuple[float, float, float]:
+    r = _qvec_to_rotmat(q)
+    return (
+        -(r[0][0] * t[0] + r[1][0] * t[1] + r[2][0] * t[2]),
+        -(r[0][1] * t[0] + r[1][1] * t[1] + r[2][1] * t[2]),
+        -(r[0][2] * t[0] + r[1][2] * t[1] + r[2][2] * t[2]),
+    )
 
 
 class TestCasa3DPipeline(unittest.TestCase):
-    def test_load_both_curated_casablanca_zones(self) -> None:
+    def test_version_and_curated_casablanca_zones(self) -> None:
+        self.assertEqual(casa3d.__version__, "1.0.0")
+
         zones = list_zones()
         ids = {z.zone_id for z in zones}
         self.assertIn("twin_center_massira", ids)
         self.assertIn("casa_anfa_cfc", ids)
 
         twin = load_zone_config("twin_center_massira")
-        self.assertGreaterEqual(len(twin.youtube_sources), 6)
+        # 16 coherent post-renovation 2025-2026 sources (3 pre-renovation conflicts removed)
+        self.assertGreaterEqual(len(twin.youtube_sources), 15)
+        self.assertEqual(len(twin.youtube_sources), 16)
         modalities = {s.modality for s in twin.youtube_sources}
         self.assertTrue({"walking", "driving", "drone"}.issubset(modalities))
+        self.assertEqual(twin.pipeline.quality_profile, "ultra")
+        self.assertEqual(twin.pipeline.max_image_width_px, 3840)
+        self.assertEqual(twin.pipeline.gsplat_max_splats, 6_500_000)
+        self.assertEqual(twin.pipeline.gsplat_steps, 45_000)
+        self.assertEqual(twin.pipeline.difix_passes, 3)
+        self.assertEqual(twin.pipeline.difix_novel_views, 96)
 
         cfc = load_zone_config("casa_anfa_cfc")
         self.assertIn("drone", {s.modality for s in cfc.youtube_sources})
         self.assertIn("walking", {s.modality for s in cfc.youtube_sources})
+
+        for z in (twin, cfc):
+            prompts_lower = {p.strip().lower() for p in z.pipeline.dynamic_mask_prompts}
+            self.assertNotIn("windshield", prompts_lower)
+            self.assertNotIn("sky", prompts_lower)
+            self.assertEqual(z.pipeline.sfm_backend, "colmap_global")
+            self.assertEqual(z.pipeline.feature_matcher, "hloc_aliked_lightglue")
+            self.assertEqual(z.pipeline.trainer_backend, "gsplat")
+            self.assertTrue(z.pipeline.enable_da3_depth)
+            self.assertTrue(z.pipeline.enable_sky_alpha_loss)
+            self.assertTrue(z.pipeline.coarse_to_fine)
 
     def test_wgs84_enu_distances_casablanca(self) -> None:
         twin = load_zone_config("twin_center_massira")
@@ -59,7 +134,7 @@ class TestCasa3DPipeline(unittest.TestCase):
         self.assertAlmostEqual(sum(a * b for a, b in zip(c0, c1)), 0.0, places=6)
         self.assertAlmostEqual(sum(a * b for a, b in zip(c1, c2)), 0.0, places=6)
 
-    def test_sim3_umeyama_exact_recovery(self) -> None:
+    def test_sim3_umeyama_and_ransac_recovery(self) -> None:
         # Known transform: scale=2.75, 90 deg rotation around Z, translation=(12.5, -40.0, 5.2)
         src = [
             (1.0, 0.0, 0.0),
@@ -70,7 +145,6 @@ class TestCasa3DPipeline(unittest.TestCase):
         ]
         scale_true = 2.75
         tx, ty, tz = 12.5, -40.0, 5.2
-        # Rot 90 deg around Z: (x, y, z) -> (-y, x, z)
         dst = [
             (scale_true * (-y) + tx, scale_true * x + ty, scale_true * z + tz)
             for (x, y, z) in src
@@ -83,25 +157,25 @@ class TestCasa3DPipeline(unittest.TestCase):
             for a, b in zip(pred, dp):
                 self.assertAlmostEqual(a, b, places=4)
 
+        # Inject a gross 200m outlier and verify RANSAC rejects it
+        src_noisy = src + [(3.0, -2.0, 1.5)]
+        dst_noisy = dst + [(500.0, -400.0, 200.0)]
+        tf_r, inliers = estimate_sim3_ransac(src_noisy, dst_noisy, inlier_threshold_m=1.0)
+        self.assertEqual(len(inliers), len(src))
+        self.assertAlmostEqual(tf_r.scale, scale_true, places=4)
+        self.assertLess(tf_r.rmse_m, 1e-3)
+
     def test_sharpness_scoring_rejects_blur_keeps_crisp(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             cam_dir = Path(tmp) / "cam_walk"
             cam_dir.mkdir(parents=True)
 
-            # Flat gray blurry image
             blur = Image.new("RGB", (320, 180), (128, 128, 128))
             blur_path = cam_dir / "blur.jpg"
             blur.save(blur_path)
 
-            # High-contrast sharp architectural grid image
-            sharp = Image.new("RGB", (320, 180), (160, 170, 180))
-            draw = ImageDraw.Draw(sharp)
-            for x in range(0, 320, 12):
-                draw.rectangle([x, 10, x + 5, 170], fill=(25, 30, 35))
-            for y in range(0, 180, 14):
-                draw.line([(0, y), (320, y)], fill=(235, 235, 235), width=2)
             sharp_path = cam_dir / "sharp.jpg"
-            sharp.save(sharp_path)
+            _draw_sharp_facade(sharp_path)
 
             s_blur, _, _ = compute_image_metrics(blur_path)
             s_sharp, _, _ = compute_image_metrics(sharp_path)
@@ -112,7 +186,412 @@ class TestCasa3DPipeline(unittest.TestCase):
             self.assertFalse(by_name["blur.jpg"].keep)
             self.assertTrue(by_name["sharp.jpg"].keep)
 
-    def test_estimator_scaling_and_vram(self) -> None:
+    def test_stage1_hdr_sdr_mapillary_and_static_redlight_dedup(self) -> None:
+        twin = load_zone_config("twin_center_massira")
+
+        mly_url = build_mapillary_v4_query_url(twin)
+        self.assertIn("graph.mapillary.com/images", mly_url)
+        self.assertIn("is_pano=false", mly_url)
+        self.assertIn("min_megapixels=4.0", mly_url)
+        self.assertIn("altitude", mly_url)
+        self.assertIn("sequence", mly_url)
+
+        wm_url = build_wikimedia_geosearch_url(twin)
+        self.assertIn("commons.wikimedia.org/w/api.php", wm_url)
+        self.assertIn("geosearch", wm_url)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "s1_run"
+            fake_cookies = Path(tmp) / "yt_cookies.txt"
+            fake_cookies.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+
+            # Seed red-light static duplicate frames (frame_0001 == frame_0002) + moved frame_0003
+            drive_dir = work / "01_ingest" / "frames_raw" / "cam_drive_massira_2025"
+            drive_dir.mkdir(parents=True)
+            _draw_sharp_facade(drive_dir / "frame_0001.jpg", shift_x=0)
+            _draw_sharp_facade(drive_dir / "frame_0002.jpg", shift_x=0)
+            # Frame 3 has a distinct bright urban pattern -> high MAD -> kept
+            im3 = Image.new("RGB", (320, 180), (40, 50, 60))
+            d3 = ImageDraw.Draw(im3)
+            for y in range(0, 180, 10):
+                d3.rectangle([20, y, 300, y + 4], fill=(220, 210, 200))
+            im3.save(drive_dir / "frame_0003.jpg")
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli_main(
+                    [
+                        "ingest",
+                        "--zone",
+                        "twin_center_massira",
+                        "--workdir",
+                        str(work),
+                        "--cookies",
+                        str(fake_cookies),
+                    ]
+                )
+            self.assertEqual(rc, 0)
+
+            script_path = work / "01_ingest" / "harvest_4k.sh"
+            script = script_path.read_text(encoding="utf-8")
+            # HDR SDR-preference + ffprobe tonemapping + %(ext)s + no --force-keyframes-at-cuts
+            self.assertIn("dynamic_range=SDR", script)
+            self.assertIn("ffprobe", script)
+            self.assertIn("color_transfer", script)
+            self.assertIn("smpte2084", script)
+            self.assertIn("arib-std-b67", script)
+            self.assertIn("zscale=t=linear", script)
+            self.assertIn("tonemap=tonemap=hable", script)
+            self.assertIn("%(ext)s", script)
+            self.assertNotIn("--force-keyframes-at-cuts", script)
+            self.assertIn("--cookies", script)
+            self.assertIn("3840", script)
+            self.assertIn("harvest_stills.py", script)
+            self.assertIn("gps_priors_enu.txt", script)
+
+            stills_script = work / "01_ingest" / "harvest_stills.py"
+            self.assertTrue(stills_script.is_file())
+            py_compile.compile(str(stills_script), doraise=True)
+
+            # Verify static red-light deduplication dropped exactly 1 duplicate and kept 2
+            report = json.loads((work / "01_ingest" / "ingest_report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["frames_scanned"], 3)
+            self.assertEqual(report["static_duplicates_dropped"], 1)
+            self.assertEqual(report["frames_kept"], 2)
+
+    def test_stage2_colmap_mask_naming_three_dirs_and_threshold_compat(self) -> None:
+        twin = load_zone_config("twin_center_massira")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "s2_run"
+            walk_dir = work / "01_ingest" / "images" / "cam_osmo_walk_1"
+            drive_dir = work / "01_ingest" / "images" / "cam_dash_anfa_2026"
+            stills_dir = work / "01_ingest" / "images" / "cam_stills_wikimedia"
+            for d in (walk_dir, drive_dir, stills_dir):
+                d.mkdir(parents=True)
+            _draw_sharp_facade(walk_dir / "frame_0001.jpg")
+            _draw_sharp_facade(drive_dir / "frame_0002.jpg")
+            _draw_sharp_facade(stills_dir / "wiki_0001.png")
+
+            report = run_dynamic_mask(twin, work, dry_run=True)
+            self.assertEqual(report["masks_generated"], 3)
+
+            # Verify all 3 mask directories and exact COLMAP <filename>.<ext>.png naming
+            sfm_dir = work / "02_masks" / "sfm_masks"
+            dyn_dir = work / "02_masks" / "dynamic_masks"
+            sky_dir = work / "02_masks" / "sky_masks"
+
+            for rel_img in (
+                Path("cam_osmo_walk_1/frame_0001.jpg"),
+                Path("cam_dash_anfa_2026/frame_0002.jpg"),
+                Path("cam_stills_wikimedia/wiki_0001.png"),
+            ):
+                colmap_name = f"{rel_img.name}.png"
+                self.assertTrue((sfm_dir / rel_img.parent / colmap_name).is_file())
+                self.assertTrue((dyn_dir / rel_img.parent / colmap_name).is_file())
+                self.assertTrue((dyn_dir / rel_img.parent / f"{rel_img.stem}_mask.png").is_file())
+                self.assertTrue((sky_dir / rel_img.parent / colmap_name).is_file())
+
+            # Sky baseline must be 0 (non-sky) matching 255=sky / 0=non-sky contract
+            with Image.open(sky_dir / "cam_osmo_walk_1" / "frame_0001.jpg.png") as sky_im:
+                self.assertEqual(sky_im.getpixel((10, 10)), 0)
+
+            # Driving mask must zero out bottom 20% hood region
+            with Image.open(dyn_dir / "cam_dash_anfa_2026" / "frame_0002.jpg.png") as drv_im:
+                self.assertEqual(drv_im.getpixel((50, 175)), 0)
+                self.assertEqual(drv_im.getpixel((50, 50)), 255)
+
+            # Prompts JSON excludes windshield & sky
+            prompts = json.loads((work / "02_masks" / "dynamic_prompts.json").read_text(encoding="utf-8"))
+            prompts_lower = {p.lower() for p in prompts}
+            self.assertNotIn("windshield", prompts_lower)
+            self.assertNotIn("sky", prompts_lower)
+
+            # Worker script compiles cleanly and uses version-safe threshold= inspection (no bare box_threshold= call)
+            worker_path = work / "02_masks" / "run_grounded_sam2.py"
+            py_compile.compile(str(worker_path), doraise=True)
+            worker_src = worker_path.read_text(encoding="utf-8")
+            self.assertIn('if "threshold" in params:', worker_src)
+            self.assertIn('kwargs["threshold"] = box_thresh', worker_src)
+            self.assertIsNone(
+                re.search(r"post_process_grounded_object_detection\([^)]*box_threshold\s*=", worker_src)
+            )
+
+    def test_stage3_colmap42_global_mapper_hloc_and_apply_sim3_colmap_sparse(self) -> None:
+        twin = load_zone_config("twin_center_massira")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "s3_run"
+            report = run_pose_align(twin, work, dry_run=True)
+
+            sfm_script = (work / "03_poses" / "run_sfm_glomap.sh").read_text(encoding="utf-8")
+            self.assertIn("colmap global_mapper", sfm_script)
+            self.assertIn("run_hloc_bridge.py", sfm_script)
+            self.assertIn("single_view_calibrator", sfm_script)
+            self.assertIn("view_graph_calibrator", sfm_script)
+            self.assertIn("--ref_is_gps 0", sfm_script)
+            self.assertIn("--alignment_type custom", sfm_script)
+            sfm_code_lines = "\n".join(
+                ln for ln in sfm_script.splitlines() if not ln.lstrip().startswith("#")
+            )
+            self.assertNotIn("exhaustive_matcher", sfm_code_lines)
+
+            py_compile.compile(str(work / "03_poses" / "run_hloc_bridge.py"), doraise=True)
+            py_compile.compile(str(work / "03_poses" / "apply_sim3_sparse.py"), doraise=True)
+
+            gcp_tpl = json.loads((work / "03_poses" / "gcp_template.json").read_text(encoding="utf-8"))
+            self.assertEqual(gcp_tpl["coordinate_frame"], "enu_z_up")
+            self.assertEqual(len(gcp_tpl["control_points"]), len(twin.landmarks))
+            self.assertEqual(report["gcp_landmarks_count"], len(twin.landmarks))
+
+            # Verify apply_sim3_to_colmap_sparse on BOTH .txt and .bin COLMAP sparse models
+            # Sim(3): scale=2.5, 90 deg rotation around Z, translation=(10, -20, 5)
+            sim3 = Sim3Transform(
+                scale=2.5,
+                rotation=[[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+                translation=(10.0, -20.0, 5.0),
+                rmse_m=0.0,
+            )
+            # Initial camera: identity rotation, t_cw = (-1, -2, -3) => camera center C_w = (1, 2, 3)
+            # Initial 3D point: P_w = (2, 4, 6)
+            expected_c = sim3.apply((1.0, 2.0, 3.0))
+            expected_p = sim3.apply((2.0, 4.0, 6.0))
+
+            # 1) Text sparse model
+            txt_dir = Path(tmp) / "sparse_txt"
+            txt_dir.mkdir()
+            (txt_dir / "cameras.txt").write_text("1 SIMPLE_RADIAL 1920 1080 1500 960 540 0\n", encoding="utf-8")
+            (txt_dir / "images.txt").write_text(
+                "# Image list\n"
+                "1 1.0 0.0 0.0 0.0 -1.0 -2.0 -3.0 1 cam/frame_0001.jpg\n"
+                "100.0 200.0 1\n",
+                encoding="utf-8",
+            )
+            (txt_dir / "points3D.txt").write_text(
+                "# 3D points\n"
+                "1 2.0 4.0 6.0 128 128 128 0.5 1 0\n",
+                encoding="utf-8",
+            )
+            txt_res = apply_sim3_to_colmap_sparse(txt_dir, sim3)
+            self.assertEqual(txt_res["format"], "txt")
+            self.assertEqual(txt_res["images_transformed"], 1)
+            self.assertEqual(txt_res["points3d_transformed"], 1)
+
+            img_line = [
+                ln for ln in (txt_dir / "images.txt").read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not ln.startswith("#")
+            ][0].split()
+            q_out = tuple(float(v) for v in img_line[1:5])
+            t_out = tuple(float(v) for v in img_line[5:8])
+            c_out = _camera_center_from_colmap(q_out, t_out)
+            for a, b in zip(c_out, expected_c):
+                self.assertAlmostEqual(a, b, places=5)
+
+            pt_line = [
+                ln for ln in (txt_dir / "points3D.txt").read_text(encoding="utf-8").splitlines()
+                if ln.strip() and not ln.startswith("#")
+            ][0].split()
+            p_out = tuple(float(v) for v in pt_line[1:4])
+            for a, b in zip(p_out, expected_p):
+                self.assertAlmostEqual(a, b, places=5)
+
+            # 2) Binary sparse model
+            bin_dir = Path(tmp) / "sparse_bin"
+            bin_dir.mkdir()
+            img_blob = (
+                struct.pack("<Q", 1)
+                + struct.pack("<I4d3dI", 1, 1.0, 0.0, 0.0, 0.0, -1.0, -2.0, -3.0, 1)
+                + b"cam/frame_0001.jpg\x00"
+                + struct.pack("<Q", 1)
+                + struct.pack("<ddq", 100.0, 200.0, 1)
+            )
+            (bin_dir / "images.bin").write_bytes(img_blob)
+            pts_blob = (
+                struct.pack("<Q", 1)
+                + struct.pack("<Q3d3BdQ", 1, 2.0, 4.0, 6.0, 128, 128, 128, 0.5, 1)
+                + struct.pack("<II", 1, 0)
+            )
+            (bin_dir / "points3D.bin").write_bytes(pts_blob)
+
+            bin_res = apply_sim3_to_colmap_sparse(bin_dir, sim3)
+            self.assertEqual(bin_res["format"], "bin")
+            raw_img = (bin_dir / "images.bin").read_bytes()
+            _, qw, qx, qy, qz, tx, ty, tz, _ = struct.unpack_from("<I4d3dI", raw_img, 8)
+            c_bin = _camera_center_from_colmap((qw, qx, qy, qz), (tx, ty, tz))
+            for a, b in zip(c_bin, expected_c):
+                self.assertAlmostEqual(a, b, places=5)
+            raw_pts = (bin_dir / "points3D.bin").read_bytes()
+            _, px, py, pz, _, _, _, _, _ = struct.unpack_from("<Q3d3BdQ", raw_pts, 8)
+            for a, b in zip((px, py, pz), expected_p):
+                self.assertAlmostEqual(a, b, places=5)
+
+    def test_stage4_gsplat_ppisp_off_by_one_sky_seam_and_trainer_override(self) -> None:
+        twin = load_zone_config("twin_center_massira")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "s4_run"
+            cmd = build_gsplat_command(twin, work)
+            cmd_str = " ".join(cmd)
+            self.assertIn("--post_processing ppisp --no-ppisp-use-controller", cmd_str)
+            self.assertIn("--disable_viewer", cmd_str)
+            self.assertIn("--packed", cmd_str)
+            self.assertIn("--sh_fp16", cmd_str)
+            self.assertIn("--visible_adam", cmd_str)
+            self.assertNotIn("--use_bilateral_grid", cmd_str)
+
+            report = run_train_3dgut(twin, work, dry_run=True)
+            train_sh = (work / "04_splats" / "train_3dgut.sh").read_text(encoding="utf-8")
+            self.assertIn("--post_processing ppisp", train_sh)
+            self.assertIn("--no-ppisp-use-controller", train_sh)
+            self.assertIn("--disable_viewer", train_sh)
+            self.assertNotIn("--use_bilateral_grid", train_sh)
+            # Off-by-one PLY & checkpoint fix (steps - 1 = 44999)
+            self.assertIn("point_cloud_44999.ply", train_sh)
+            self.assertNotIn("point_cloud_45000.ply", train_sh)
+
+            latest = json.loads((work / "04_splats" / "latest_splat.json").read_text(encoding="utf-8"))
+            self.assertEqual(latest["coordinate_frame"], "enu_z_up")
+            self.assertEqual(latest["steps"], 45_000)
+            self.assertEqual(latest["final_step_index"], 44_999)
+            self.assertTrue(latest["raw_normalized_ply_path"].endswith("point_cloud_44999.ply"))
+            self.assertTrue(latest["checkpoint_path"].endswith("ckpt_44999_rank0.pt"))
+            self.assertEqual(report["expected_raw_ply"], latest["raw_normalized_ply_path"])
+
+            # Verify helper scripts compile and S2->S4 sky_masks polarity seam matches (255 = sky => >= 128)
+            for script_name in (
+                "patch_gsplat_casa3d.py",
+                "precompute_da3_depths.py",
+                "invert_normalize_ply.py",
+            ):
+                p = work / "04_splats" / script_name
+                self.assertTrue(p.is_file())
+                py_compile.compile(str(p), doraise=True)
+
+            patch_src = (work / "04_splats" / "patch_gsplat_casa3d.py").read_text(encoding="utf-8")
+            self.assertIn("default_val=0) >= 128", patch_src)
+            self.assertTrue((work / "04_splats" / "train_3dgrut_rt.sh").is_file())
+            self.assertTrue((work / "04_splats" / "camera_group_weights.json").is_file())
+
+            # Test CLI --trainer override on train command
+            work_rt = Path(tmp) / "s4_3dgrut"
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli_main(
+                    [
+                        "train",
+                        "--zone",
+                        "twin_center_massira",
+                        "--workdir",
+                        str(work_rt),
+                        "--trainer",
+                        "3dgrut",
+                    ]
+                )
+            self.assertEqual(rc, 0)
+            rt_report = json.loads(buf.getvalue())
+            self.assertEqual(rt_report["trainer_backend"], "3dgrut")
+            rt_latest = json.loads((work_rt / "04_splats" / "latest_splat.json").read_text(encoding="utf-8"))
+            self.assertEqual(rt_latest["trainer_backend"], "3dgrut")
+
+    def test_cli_apply_quality_override(self) -> None:
+        cfc = load_zone_config("casa_anfa_cfc")
+        _apply_quality_override(cfc, "ultra")
+        self.assertEqual(cfc.pipeline.quality_profile, "ultra")
+        self.assertEqual(cfc.pipeline.max_image_width_px, 3840)
+        self.assertGreaterEqual(cfc.pipeline.target_max_frames, 3000)
+        self.assertGreaterEqual(cfc.pipeline.gsplat_max_splats, 6_500_000)
+        self.assertGreaterEqual(cfc.pipeline.gsplat_steps, 45_000)
+        self.assertGreaterEqual(cfc.pipeline.difix_passes, 3)
+        self.assertGreaterEqual(cfc.pipeline.difix_novel_views, 96)
+
+        twin = load_zone_config("twin_center_massira")
+        _apply_quality_override(twin, "standard")
+        self.assertEqual(twin.pipeline.quality_profile, "standard")
+        self.assertEqual(twin.pipeline.max_image_width_px, 1920)
+        self.assertLessEqual(twin.pipeline.target_max_frames, 1800)
+        self.assertLessEqual(twin.pipeline.gsplat_max_splats, 3_500_000)
+        self.assertLessEqual(twin.pipeline.gsplat_steps, 30_000)
+        self.assertLessEqual(twin.pipeline.difix_passes, 2)
+        self.assertLessEqual(twin.pipeline.difix_novel_views, 48)
+
+    def test_stage5_difix_pipeline_and_refined_splat_manifest(self) -> None:
+        twin = load_zone_config("twin_center_massira")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "s5_run"
+            report = run_difix_refine(twin, work, dry_run=True)
+
+            worker_path = work / "05_difix_refine" / "difix3d_worker.py"
+            self.assertTrue(worker_path.is_file())
+            py_compile.compile(str(worker_path), doraise=True)
+            worker_src = worker_path.read_text(encoding="utf-8")
+            self.assertIn("DifixPipeline", worker_src)
+            self.assertIn("remove degradation", worker_src)
+            worker_body = worker_src.split('"""', 2)[-1]
+            self.assertNotIn("inference_difix.py", worker_body)
+
+            loop_sh = (work / "05_difix_refine" / "run_difix3d_loop.sh").read_text(encoding="utf-8")
+            self.assertIn("/opt/difix_venv/bin/python", loop_sh)
+            self.assertIn("latest_splat.json", loop_sh)
+            self.assertIn("refined_splat.json", loop_sh)
+
+            refined = json.loads((work / "05_difix_refine" / "refined_splat.json").read_text(encoding="utf-8"))
+            self.assertEqual(refined["coordinate_frame"], "enu_z_up")
+            self.assertEqual(refined["passes_planned"], 3)
+            self.assertEqual(refined["difix_model"], "nvidia/difix_ref")
+            self.assertEqual(refined["prompt"], "remove degradation")
+            self.assertTrue(refined["ply_path"].endswith("twin_center_massira_refined_enu_z_up.ply"))
+            self.assertEqual(report["refined_splat_manifest"], str(work / "05_difix_refine" / "refined_splat.json"))
+
+    def test_stage6_transform_script_tileset11_and_scene_manifest(self) -> None:
+        twin = load_zone_config("twin_center_massira")
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "s6_run"
+            viewer_dir = Path(tmp) / "viewer"
+
+            # Verify resolve_input_ply fallback order: point_cloud_{steps-1} -> latest -> refined
+            p_fallback, _ = resolve_input_ply(twin, work)
+            self.assertTrue(str(p_fallback).endswith("point_cloud_44999.ply"))
+
+            run_train_3dgut(twin, work, dry_run=True)
+            p_s4, frame_s4 = resolve_input_ply(twin, work)
+            self.assertTrue(str(p_s4).endswith("twin_center_massira_enu_z_up.ply"))
+            self.assertEqual(frame_s4, "enu_z_up")
+
+            run_difix_refine(twin, work, dry_run=True)
+            p_s5, frame_s5 = resolve_input_ply(twin, work)
+            self.assertTrue(str(p_s5).endswith("twin_center_massira_refined_enu_z_up.ply"))
+            self.assertEqual(frame_s5, "enu_z_up")
+
+            run_export_tiles(twin, work, viewer_dir=viewer_dir, dry_run=True)
+
+            tf_script = work / "06_export" / "transform_enu_to_rub_ply.py"
+            self.assertTrue(tf_script.is_file())
+            py_compile.compile(str(tf_script), doraise=True)
+            tf_src = tf_script.read_text(encoding="utf-8")
+            self.assertIn("def prune_enu(", tf_src)
+            self.assertIn("def transform_enu_to_rub(", tf_src)
+            self.assertIn("def compute_sh_rotation_matrix(", tf_src)
+            self.assertIn("coordinate_system=rub_y_up", tf_src)
+            self.assertIn("epsg=4979", tf_src)
+
+            # OGC 3D Tiles 1.1 schema contract
+            tileset = json.loads((work / "06_export" / "3dtiles" / "tileset.json").read_text(encoding="utf-8"))
+            self.assertEqual(tileset["asset"]["version"], "1.1")
+            self.assertIn("3DTILES_content_gltf", tileset["extensionsUsed"])
+            self.assertNotIn("KHR_gaussian_splatting", tileset["extensionsUsed"])
+            gltf_ext = tileset["extensions"]["3DTILES_content_gltf"]
+            self.assertIn("KHR_gaussian_splatting", gltf_ext["extensionsUsed"])
+            self.assertIn("KHR_gaussian_splatting_compression_spz_2", gltf_ext["extensionsUsed"])
+
+            # Viewer scene_manifest.json contract
+            manifest = json.loads(
+                (viewer_dir / "assets" / "twin_center_massira" / "scene_manifest.json").read_text(encoding="utf-8")
+            )
+            self.assertEqual(manifest["coordinate_frame"], "rub_y_up")
+            self.assertTrue(manifest["rad_lod_url"].endswith("twin_center_massira-lod.rad"))
+            self.assertTrue(manifest["spz_url"].endswith("twin_center_massira.spz"))
+            self.assertEqual(manifest["splat_url"], manifest["spz_url"])
+            self.assertTrue(manifest["sog_url"].endswith("twin_center_massira.sog"))
+            self.assertTrue(manifest["fallback_ply_url"].endswith("twin_center_massira_clean.ply"))
+
+    def test_estimator_scaling_ultra_vram_and_cli_estimate(self) -> None:
         e_small = estimate_build(corridor_length_m=300, gpu_key="rtx4090", difix_passes=1)
         e_big = estimate_build(corridor_length_m=1200, gpu_key="h100", difix_passes=2, include_field_360=True)
         self.assertGreater(e_big.estimated_splats, e_small.estimated_splats)
@@ -120,23 +599,82 @@ class TestCasa3DPipeline(unittest.TestCase):
         self.assertTrue(e_big.fits_single_gpu)
         self.assertGreater(e_small.estimated_cloud_cost_eur, 0.0)
 
+        # ULTRA 4K / 6.5M splats VRAM contract on Twin Center
+        twin = load_zone_config("twin_center_massira")
+        e_4090 = estimate_build(zone=twin, gpu_key="rtx4090")
+        e_g4 = estimate_build(zone=twin, gpu_key="gcp_g4")
+        e_l40s = estimate_build(zone=twin, gpu_key="l40s")
+        e_h100 = estimate_build(zone=twin, gpu_key="h100")
+
+        self.assertFalse(e_4090.fits_single_gpu)
+        self.assertGreater(e_4090.peak_vram_gb, 24.0)
+        self.assertEqual(e_g4.quality_profile, "ultra")
+        self.assertEqual(e_g4.max_image_width_px, 3840)
+        self.assertEqual(e_g4.estimated_splats, 6_500_000)
+        self.assertEqual(e_g4.training_steps, 45_000)
+        self.assertTrue(e_g4.fits_single_gpu)
+        self.assertTrue(e_l40s.fits_single_gpu)
+        self.assertTrue(e_h100.fits_single_gpu)
+
+        # Verify CLI estimate wires zone & quality_profile across all GPU_PROFILES keys
+        for gpu_key in sorted(GPU_PROFILES.keys()):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli_main(["estimate", "--zone", "twin_center_massira", "--gpu", gpu_key])
+            self.assertEqual(rc, 0)
+            payload = json.loads(buf.getvalue())
+            self.assertEqual(payload["gpu_key"], gpu_key)
+            self.assertEqual(payload["quality_profile"], "ultra")
+            self.assertEqual(payload["max_image_width_px"], 3840)
+            self.assertEqual(payload["estimated_splats"], 6_500_000)
+            self.assertEqual(payload["training_steps"], 45_000)
+            if gpu_key in {"rtx4090", "gcp_l4"}:
+                self.assertFalse(payload["fits_single_gpu"])
+            else:
+                self.assertTrue(payload["fits_single_gpu"])
+
+        # Verify CLI --quality standard makes rtx4090 fit cleanly
+        buf_std = io.StringIO()
+        with contextlib.redirect_stdout(buf_std):
+            rc = cli_main(
+                ["estimate", "--zone", "twin_center_massira", "--gpu", "rtx4090", "--quality", "standard"]
+            )
+        self.assertEqual(rc, 0)
+        std_payload = json.loads(buf_std.getvalue())
+        self.assertEqual(std_payload["quality_profile"], "standard")
+        self.assertEqual(std_payload["max_image_width_px"], 1920)
+        self.assertTrue(std_payload["fits_single_gpu"])
+
+    def test_viewer_spark24_and_gcp_g4_script_contracts(self) -> None:
+        index_html = (REPO_ROOT / "viewer" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("three@0.180.0", index_html)
+        self.assertIn("spark/2.4.0", index_html)
+
+        viewer_js = (REPO_ROOT / "viewer" / "viewer.js").read_text(encoding="utf-8")
+        self.assertIn("SparkRenderer", viewer_js)
+        self.assertIn("new SparkRenderer", viewer_js)
+        self.assertIn("rad_lod_url", viewer_js)
+        self.assertIn("NoToneMapping", viewer_js)
+        self.assertIn("antialias: false", viewer_js)
+
+        gcp_sh = (REPO_ROOT / "deploy" / "gcp_gpu_vm.sh").read_text(encoding="utf-8")
+        self.assertIn("europe-west4-b", gcp_sh)
+        self.assertIn("g4-standard-48", gcp_sh)
+        self.assertIn("hyperdisk-balanced", gcp_sh)
+        self.assertIn("a3-highgpu-1g", gcp_sh)
+        self.assertIn("FLEX_START", gcp_sh)
+
     def test_end_to_end_cli_dry_run_with_synthetic_frames_and_gcp(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / "run_twin"
-            # Seed synthetic raw frames so ingest + mask stages actively process real images
             raw_walk = work / "01_ingest" / "frames_raw" / "cam_osmo_walk_1"
             raw_drive = work / "01_ingest" / "frames_raw" / "cam_dash_anfa_2026"
             raw_walk.mkdir(parents=True)
             raw_drive.mkdir(parents=True)
 
             for folder in (raw_walk, raw_drive):
-                im = Image.new("RGB", (320, 180), (140, 150, 165))
-                d = ImageDraw.Draw(im)
-                for x in range(0, 320, 10):
-                    d.rectangle([x, 15, x + 4, 165], fill=(30, 35, 40))
-                im.save(folder / "frame_0001.jpg")
+                _draw_sharp_facade(folder / "frame_0001.jpg")
 
-            # Seed valid GCP file to exercise Sim(3) geo-alignment in Stage 3
             gcp_file = Path(tmp) / "gcp.json"
             gcp_file.write_text(
                 json.dumps(
@@ -153,75 +691,44 @@ class TestCasa3DPipeline(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            rc = cli_main(
-                [
-                    "run",
-                    "--zone",
-                    "twin_center_massira",
-                    "--workdir",
-                    str(work),
-                    "--offline",
-                    "--gcp",
-                    str(gcp_file),
-                ]
-            )
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cli_main(
+                    [
+                        "run",
+                        "--zone",
+                        "twin_center_massira",
+                        "--workdir",
+                        str(work),
+                        "--offline",
+                        "--gcp",
+                        str(gcp_file),
+                    ]
+                )
             self.assertEqual(rc, 0)
 
-            # Verify all 7 stage outputs exist and are valid
+            # Verify all 7 stage outputs exist and match v1.0.0 cross-stage contracts
             self.assertTrue((work / "00_osm_prior" / "massing_enu.obj").is_file())
             self.assertTrue((work / "00_osm_prior" / "buildings.geojson").is_file())
             self.assertTrue((work / "01_ingest" / "harvest_4k.sh").is_file())
-            self.assertEqual(len(list((work / "02_masks" / "masks").rglob("*.png"))), 2)
+            self.assertEqual(len(list((work / "02_masks" / "sfm_masks").rglob("*.jpg.png"))), 2)
+            self.assertEqual(len(list((work / "02_masks" / "dynamic_masks").rglob("*.jpg.png"))), 2)
+            self.assertEqual(len(list((work / "02_masks" / "dynamic_masks").rglob("*_mask.png"))), 2)
+            self.assertEqual(len(list((work / "02_masks" / "sky_masks").rglob("*.jpg.png"))), 2)
             self.assertTrue((work / "03_poses" / "geo_transform.json").is_file())
-            geo_tf = json.loads((work / "03_poses" / "geo_transform.json").read_text())
+            geo_tf = json.loads((work / "03_poses" / "geo_transform.json").read_text(encoding="utf-8"))
             self.assertAlmostEqual(geo_tf["scale"], 50.0, places=3)
             self.assertTrue((work / "04_splats" / "train_3dgut.sh").is_file())
+            self.assertTrue((work / "04_splats" / "latest_splat.json").is_file())
             self.assertTrue((work / "05_difix_refine" / "novel_trajectories.json").is_file())
-            tileset = json.loads((work / "06_export" / "3dtiles" / "tileset.json").read_text())
-            self.assertIn("KHR_gaussian_splatting", tileset["extensionsUsed"])
-
-    def test_ultra_twin_center_sources_stills_and_cookies(self) -> None:
-        from casa3d.stages.s01_video_ingest import (
-            build_mapillary_v4_query_url,
-            build_wikimedia_geosearch_url,
-        )
-
-        twin = load_zone_config("twin_center_massira")
-        self.assertGreaterEqual(len(twin.youtube_sources), 18)
-        self.assertEqual(twin.pipeline.quality_profile, "ultra")
-        self.assertEqual(twin.pipeline.max_image_width_px, 3840)
-        self.assertEqual(twin.pipeline.gsplat_max_splats, 6_500_000)
-        self.assertEqual(twin.pipeline.difix_novel_views, 96)
-
-        mly_url = build_mapillary_v4_query_url(twin)
-        self.assertIn("graph.mapillary.com/images", mly_url)
-        self.assertIn("min_megapixels=4.0", mly_url)
-
-        wm_url = build_wikimedia_geosearch_url(twin)
-        self.assertIn("commons.wikimedia.org/w/api.php", wm_url)
-        self.assertIn("geosearch", wm_url)
-
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp) / "ultra_run"
-            fake_cookies = Path(tmp) / "yt_cookies.txt"
-            fake_cookies.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
-            rc = cli_main(
-                [
-                    "ingest",
-                    "--zone",
-                    "twin_center_massira",
-                    "--workdir",
-                    str(work),
-                    "--cookies",
-                    str(fake_cookies),
-                ]
+            self.assertTrue((work / "05_difix_refine" / "refined_splat.json").is_file())
+            self.assertTrue((work / "06_export" / "transform_enu_to_rub_ply.py").is_file())
+            tileset = json.loads((work / "06_export" / "3dtiles" / "tileset.json").read_text(encoding="utf-8"))
+            self.assertIn("3DTILES_content_gltf", tileset["extensionsUsed"])
+            self.assertIn(
+                "KHR_gaussian_splatting",
+                tileset["extensions"]["3DTILES_content_gltf"]["extensionsUsed"],
             )
-            self.assertEqual(rc, 0)
-            script = (work / "01_ingest" / "harvest_4k.sh").read_text(encoding="utf-8")
-            self.assertIn("--cookies", script)
-            self.assertIn("3840", script)
-            self.assertIn("harvest_stills.py", script)
-            self.assertTrue((work / "01_ingest" / "harvest_stills.py").is_file())
 
 
 if __name__ == "__main__":

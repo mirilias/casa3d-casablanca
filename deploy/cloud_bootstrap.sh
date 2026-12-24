@@ -1,35 +1,166 @@
 #!/usr/bin/env bash
-# One-command Cloud GPU bootstrapper for RunPod / Vast.ai / Lambda (RTX 4090 / A100 / H100)
+# One-command Cloud GPU bootstrapper for GCP G4/A3/A2, RunPod, Vast.ai, and Lambda
+# Verified 2026 stack: CUDA 12.8+ / PyTorch 2.9.1 / COLMAP 4.2.1 CUDA / gsplat v1.6+ / SAM2 / hloc / DA3 / Difix3D+ venv / SPZ
 set -euo pipefail
 
 ZONE="${1:-twin_center_massira}"
-echo "=== Casa3D Cloud GPU Bootstrap (Zone: $ZONE) ==="
+echo "=== Casa3D 2026 Cloud GPU Bootstrap (Zone: $ZONE) ==="
 
 if ! command -v nvidia-smi >/dev/null 2>&1; then
-  echo "ERREUR: Aucun GPU NVIDIA detecte. Lancez ce script sur une instance RTX 4090 / L40S / A100 / H100."
+  echo "ERREUR: Aucun GPU NVIDIA detecte. Lancez ce script sur une instance GCP G4 (96GB) / L40S (48GB) / A100 / H100."
   exit 1
 fi
-nvidia-smi --query-gpu=name,memory.total --format=csv
 
-pip install -U pip yt-dlp opencv-python-headless pillow numpy scipy requests plyfile \
-  transformers diffusers accelerate huggingface_hub 3dgsconverter splatreg
+GPU_NAME="$(nvidia-smi --query-gpu=name --format=csv,noheader | head -n1)"
+GPU_MEM_MIB="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -n1 | tr -d ' ')"
+echo ">>> GPU detecte: $GPU_NAME (${GPU_MEM_MIB} MiB VRAM)"
+df -h . | tail -n1 || true
+free -h | head -n2 || true
 
+export TORCH_CUDA_ARCH_LIST="${TORCH_CUDA_ARCH_LIST:-8.0;8.6;8.9;9.0;12.0+PTX}"
+export MAX_JOBS="${MAX_JOBS:-4}"
+export HF_HOME="${HF_HOME:-$HOME/.cache/huggingface}"
+export TORCH_HOME="${TORCH_HOME:-$HOME/.cache/torch}"
+mkdir -p "$HF_HOME" "$TORCH_HOME"
+
+SUDO=""
+if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
+  SUDO="sudo"
+fi
+
+# 1. System packages: ffmpeg, zlib/zstd (for SPZ), build toolchain, COLMAP 4.2.x libs, Node 22 + splat-transform
+if command -v apt-get >/dev/null 2>&1; then
+  $SUDO apt-get update
+  $SUDO apt-get install -y --no-install-recommends \
+    git curl wget ca-certificates gnupg build-essential cmake ninja-build pkg-config \
+    python3-venv python3-dev ffmpeg zlib1g-dev libzstd-dev \
+    libboost-program-options-dev libboost-graph-dev libboost-system-dev \
+    libeigen3-dev libopenimageio-dev openimageio-tools libmetis-dev \
+    libgoogle-glog-dev libsqlite3-dev libcgal-dev libceres-dev \
+    libcurl4-openssl-dev libssl-dev libgl1 libglib2.0-0
+  $SUDO mkdir -p /usr/include/opencv4
+
+  NODE_MAJOR="$(node -v 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/' || echo 0)"
+  if [ "${NODE_MAJOR:-0}" -lt 22 ]; then
+    curl -fsSL https://deb.nodesource.com/setup_22.x | $SUDO bash -
+    $SUDO apt-get install -y --no-install-recommends nodejs
+  fi
+  if ! command -v splat-transform >/dev/null 2>&1; then
+    $SUDO npm install -g @playcanvas/splat-transform
+  fi
+fi
+
+# 2. Build COLMAP 4.2.1 with CUDA (includes merged GLOMAP as `colmap global_mapper`) if absent or < 4.0
+NEED_COLMAP=1
+if command -v colmap >/dev/null 2>&1; then
+  if colmap global_mapper --help >/dev/null 2>&1; then
+    NEED_COLMAP=0
+    echo ">>> COLMAP 4.x (global_mapper) deja installe."
+  fi
+fi
+if [ "$NEED_COLMAP" -eq 1 ]; then
+  echo ">>> Compilation COLMAP 4.2.1 CUDA (avec global_mapper / GLOMAP integre)..."
+  $SUDO rm -rf /opt/colmap
+  $SUDO git clone --depth 1 --branch 4.2.1 https://github.com/colmap/colmap.git /opt/colmap
+  $SUDO cmake -S /opt/colmap -B /opt/colmap/build -GNinja \
+    -DCUDA_ENABLED=ON \
+    -DCMAKE_CUDA_ARCHITECTURES="80;86;89;90;120" \
+    -DGUI_ENABLED=OFF \
+    -DMVS_ENABLED=OFF \
+    -DCMAKE_BUILD_TYPE=Release
+  $SUDO ninja -C /opt/colmap/build -j"$MAX_JOBS" install
+  $SUDO rm -rf /opt/colmap/build
+fi
+
+# 3. PyTorch 2.9.1 + cu128 (aligned with gsplat/examples/requirements.txt)
+PIP_FLAGS=""
+if pip3 install --help 2>&1 | grep -q -- "--break-system-packages"; then
+  PIP_FLAGS="--break-system-packages"
+fi
+
+pip3 install $PIP_FLAGS -U pip setuptools wheel
+pip3 install $PIP_FLAGS torch==2.9.1 torchvision==0.24.1 --index-url https://download.pytorch.org/whl/cu128
+
+# 4. gsplat v1.6+ (main) + PPISP + fused-ssim + fused-bilagrid
 if [ ! -d "/opt/gsplat" ]; then
-  git clone --depth 1 https://github.com/nerfstudio-project/gsplat.git /opt/gsplat
-  pip install --no-build-isolation -e /opt/gsplat
-  pip install -r /opt/gsplat/examples/requirements.txt
+  $SUDO git clone --depth 1 https://github.com/nerfstudio-project/gsplat.git /opt/gsplat
+  $SUDO chown -R "$(id -u):$(id -g)" /opt/gsplat
 fi
+pip3 install $PIP_FLAGS --no-build-isolation -e /opt/gsplat
+pip3 install $PIP_FLAGS --no-build-isolation \
+  --extra-index-url https://download.pytorch.org/whl/cu128 \
+  -r /opt/gsplat/examples/requirements.txt
 
+# 5. Vision / Masking / Depth / SfM / Export Python stack (3dgsconverter installed from GitHub — not on PyPI!)
+pip3 install $PIP_FLAGS \
+  yt-dlp opencv-python-headless pillow numpy scipy requests plyfile \
+  "transformers>=4.46.0" accelerate timm huggingface_hub \
+  kornia einops omegaconf safetensors h5py addict trimesh gdown plotly splatreg \
+  git+https://github.com/francescofugazzi/3dgsconverter.git
+
+SAM2_BUILD_CUDA=0 pip3 install $PIP_FLAGS --no-build-isolation \
+  git+https://github.com/facebookresearch/sam2.git
+
+pip3 install $PIP_FLAGS --no-deps \
+  git+https://github.com/cvg/LightGlue.git \
+  git+https://github.com/cvg/Hierarchical-Localization.git
+
+if [ ! -d "/opt/Depth-Anything-3" ]; then
+  $SUDO git clone --depth 1 https://github.com/ByteDance-Seed/Depth-Anything-3.git /opt/Depth-Anything-3
+  $SUDO chown -R "$(id -u):$(id -g)" /opt/Depth-Anything-3
+fi
+pip3 install $PIP_FLAGS --no-build-isolation --no-deps -e /opt/Depth-Anything-3
+
+# 6. Isolated /opt/difix_venv for NVIDIA Difix3D+ (prevents diffusers==0.25.1 / transformers==4.38.0 clash with SAM2)
 if [ ! -d "/opt/Difix3D" ]; then
-  git clone --depth 1 https://github.com/nv-tlabs/Difix3D.git /opt/Difix3D
+  $SUDO git clone --depth 1 https://github.com/nv-tlabs/Difix3D.git /opt/Difix3D
+  $SUDO chown -R "$(id -u):$(id -g)" /opt/Difix3D
+fi
+if [ ! -x "/opt/difix_venv/bin/python" ]; then
+  $SUDO python3 -m venv /opt/difix_venv
+  $SUDO chown -R "$(id -u):$(id -g)" /opt/difix_venv
+  /opt/difix_venv/bin/pip install -U pip
+  /opt/difix_venv/bin/pip install torch==2.9.1 torchvision==0.24.1 --index-url https://download.pytorch.org/whl/cu128
+  /opt/difix_venv/bin/pip install \
+    diffusers==0.25.1 transformers==4.38.0 huggingface-hub==0.25.1 peft==0.9.0 \
+    einops accelerate safetensors pillow numpy tqdm imageio
 fi
 
-pip install -e .
+# 7. Niantic SPZ CLI (exact CMake flag -DSPZ_BUILD_TOOLS=ON, no silent || true)
+if ! command -v ply_to_spz >/dev/null 2>&1; then
+  $SUDO rm -rf /opt/spz
+  $SUDO git clone --depth 1 https://github.com/nianticlabs/spz.git /opt/spz
+  $SUDO cmake -S /opt/spz -B /opt/spz/build -DSPZ_BUILD_TOOLS=ON -DCMAKE_BUILD_TYPE=Release
+  $SUDO cmake --build /opt/spz/build -j"$MAX_JOBS"
+  $SUDO cmake --install /opt/spz/build
+  command -v ply_to_spz
+fi
+
+# 8. Install Casa3D package
+pip3 install $PIP_FLAGS --no-deps -e .
+
+export GSPLAT_EXAMPLES=/opt/gsplat/examples
 export GSPLAT_TRAINER=/opt/gsplat/examples/simple_trainer.py
 export DIFIX_REPO=/opt/Difix3D
+export DIFIX_PYTHON=/opt/difix_venv/bin/python
 
-echo ">>> Estimation des ressources GPU pour $ZONE :"
-casa3d estimate --zone "$ZONE" --gpu rtx4090
+# Auto-detect matching estimator GPU profile from live hardware
+DETECTED_GPU="rtx4090"
+if echo "$GPU_NAME" | grep -qiE "RTX PRO 6000|Blackwell"; then
+  DETECTED_GPU="gcp_g4"
+elif echo "$GPU_NAME" | grep -qi "H100"; then
+  DETECTED_GPU="h100"
+elif echo "$GPU_NAME" | grep -qi "A100"; then
+  DETECTED_GPU="a100"
+elif echo "$GPU_NAME" | grep -qi "L40"; then
+  DETECTED_GPU="l40s"
+elif echo "$GPU_NAME" | grep -qi "L4"; then
+  DETECTED_GPU="gcp_l4"
+fi
+
+echo ">>> Estimation des ressources GPU pour $ZONE (profil detecte: $DETECTED_GPU) :"
+casa3d estimate --zone "$ZONE" --gpu "$DETECTED_GPU"
 
 echo ">>> Lancement complet en mode LIVE (Etapes 0 -> 6) :"
+echo "    export GSPLAT_EXAMPLES=/opt/gsplat/examples DIFIX_REPO=/opt/Difix3D DIFIX_PYTHON=/opt/difix_venv/bin/python HF_HOME=$HF_HOME"
 echo "    casa3d run --zone $ZONE --live"

@@ -75,18 +75,23 @@ class PipelineParams:
     mapillary_min_megapixels: float = 4.0
     dynamic_mask_prompts: list[str] = field(default_factory=list)
     mask_dilation_px: int = 14
-    sfm_backend: str = "glomap"
+    sfm_backend: str = "colmap_global"  # colmap_global | glomap | colmap_incremental
+    feature_matcher: str = "hloc_aliked_lightglue"
     pose_init_model: str = "vggt"
+    trainer_backend: str = "gsplat"  # gsplat | 3dgrut
     gsplat_strategy: str = "mcmc"
     gsplat_max_splats: int = 3_500_000
     gsplat_steps: int = 30_000
     enable_3dgut: bool = True
     enable_ppisp: bool = True
     enable_depth_loss: bool = True
+    enable_da3_depth: bool = True
+    enable_sky_alpha_loss: bool = True
+    coarse_to_fine: bool = True
     difix_passes: int = 2
     difix_novel_views: int = 48
     difix_model: str = "nvidia/difix_ref"
-    export_formats: list[str] = field(default_factory=lambda: ["ply", "spz", "3dtiles"])
+    export_formats: list[str] = field(default_factory=lambda: ["ply", "spz", "rad", "3dtiles"])
 
 
 @dataclass
@@ -114,6 +119,16 @@ class ZoneConfig:
                 raise ValueError(f"Unsupported modality '{src.modality}' in source '{src.id}'")
             if src.fps_extract <= 0:
                 raise ValueError(f"fps_extract must be positive in source '{src.id}'")
+        valid_sfm = {"colmap_global", "glomap", "colmap_incremental", "colmap"}
+        if self.pipeline.sfm_backend not in valid_sfm:
+            raise ValueError(
+                f"Unsupported sfm_backend '{self.pipeline.sfm_backend}'. Choose from: {', '.join(sorted(valid_sfm))}"
+            )
+        valid_trainers = {"gsplat", "3dgrut", "3dgrt"}
+        if self.pipeline.trainer_backend not in valid_trainers:
+            raise ValueError(
+                f"Unsupported trainer_backend '{self.pipeline.trainer_backend}'. Choose from: {', '.join(sorted(valid_trainers))}"
+            )
         if self.pipeline.gsplat_steps < 1000:
             raise ValueError("gsplat_steps should be >= 1000 for photorealistic convergence.")
 
