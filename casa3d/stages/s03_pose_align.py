@@ -41,6 +41,9 @@ VALID_EXTS = {".jpg", ".jpeg", ".png"}
 
 def _camera_policy(folder: str, modality_map: dict[str, str]) -> tuple[str, bool]:
     """Return (colmap_camera_model, share_per_folder) for a camera folder."""
+    if folder.startswith("cam_stills_pano360_") or "pano360" in folder:
+        # Exact analytical 90 deg square pinhole reprojections (f = 0.5 * W, zero distortion)
+        return ("SIMPLE_PINHOLE", True)
     if folder.startswith("cam_stills_") or "stills" in folder:
         return ("SIMPLE_RADIAL", False)
     base = folder.rsplit("_shot", 1)[0] if "_shot" in folder else folder
@@ -285,7 +288,12 @@ def _populate_colmap_db_pycolmap(
         cam_mode = pycolmap.CameraMode.PER_FOLDER if share_folder else pycolmap.CameraMode.PER_IMAGE
         opts = pycolmap.ImageReaderOptions()
         opts.camera_model = model_name
-        opts.default_focal_length_factor = 0.85 if model_name == "OPENCV_FISHEYE" else 1.15
+        if model_name == "SIMPLE_PINHOLE":
+            opts.default_focal_length_factor = 0.5
+        elif model_name == "OPENCV_FISHEYE":
+            opts.default_focal_length_factor = 0.85
+        else:
+            opts.default_focal_length_factor = 1.15
         pycolmap.import_images(
             db_path,
             images_dir,
@@ -509,7 +517,10 @@ def _build_sfm_script(zone: ZoneConfig, workdir: Path) -> str:
         '    img_list="$POSE_DIR/list_${cam_name}.txt"',
         '    (cd "$IMAGES_DIR" && find "$cam_name" -type f \\( -iname "*.jpg" -o -iname "*.jpeg" -o -iname "*.png" \\) | sort) > "$img_list"',
         '    [ -s "$img_list" ] || continue',
-        '    if [[ "$cam_name" == cam_stills_* || "$cam_name" == *stills* ]]; then',
+        '    if [[ "$cam_name" == cam_stills_pano360_* || "$cam_name" == *pano360* ]]; then',
+        '      cam_model="SIMPLE_PINHOLE"',
+        '      share_flag="--ImageReader.single_camera_per_folder 1 --ImageReader.default_focal_length_factor 0.5"',
+        '    elif [[ "$cam_name" == cam_stills_* || "$cam_name" == *stills* ]]; then',
         '      cam_model="SIMPLE_RADIAL"',
         '      share_flag="--ImageReader.single_camera_per_image 1"',
         f'    elif [[ "$cam_name" =~ ^({wide_pattern})(_shot[0-9]+)?$ ]]; then',

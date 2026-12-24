@@ -46,7 +46,7 @@ def _patch_colmap(src: str) -> str:
     if old_resize in src and 'os.makedirs(os.path.dirname(resized_path)' not in src:
         src = src.replace(old_resize, new_resize, 1)
 
-    # 2. Extend Dataset.__init__ to accept da3_depth_dir, frame_weights_json, & mask directories
+    # 2. Extend Dataset.__init__ to accept da3_depth_dir, normal_dir, frame_weights_json, & mask directories
     old_ds_init = (
         '    def __init__(\n'
         '        self,\n'
@@ -64,6 +64,7 @@ def _patch_colmap(src: str) -> str:
         '        patch_size: Optional[int] = None,\n'
         '        load_depths: bool = False,\n'
         '        da3_depth_dir: Optional[str] = None,\n'
+        '        normal_dir: Optional[str] = None,\n'
         '        frame_weights_json: Optional[str] = None,\n'
         '    ):'
     )
@@ -74,22 +75,28 @@ def _patch_colmap(src: str) -> str:
     new_ds_body = (
         '        self.images: Optional[List[torch.Tensor]] = None\n'
         '        self.da3_depth_dir = da3_depth_dir\n'
+        '        self.normal_dir = normal_dir\n'
         '        self.dynamic_masks_dir = os.path.join(self.parser.data_dir, "dynamic_masks")\n'
         '        if not os.path.isdir(self.dynamic_masks_dir):\n'
         '            self.dynamic_masks_dir = os.path.join(self.parser.data_dir, "masks")\n'
         '        self.sky_masks_dir = os.path.join(self.parser.data_dir, "sky_masks")\n'
         '        self.rgb_weight_map = {}\n'
         '        self.stills_rgb_weight = 1.45\n'
+        '        self.pano360_rgb_weight = 1.15\n'
         '        if frame_weights_json and os.path.isfile(frame_weights_json):\n'
         '            import json as _json\n'
         '            _fw = _json.loads(open(frame_weights_json, "r", encoding="utf-8").read())\n'
         '            self.stills_rgb_weight = float(_fw.get("stills_rgb_loss_weight", 1.45))\n'
+        '            self.pano360_rgb_weight = float(_fw.get("pano360_rgb_loss_weight", 1.15))\n'
         '            for _gk, _gv in (_fw.get("camera_groups") or {}).items():\n'
         '                self.rgb_weight_map[_gk] = float(_gv.get("rgb_loss_weight", 1.0))\n'
         '\n'
         '    def _rgb_weight_for(self, image_name: str) -> float:\n'
         '        grp = image_name.replace("\\\\", "/").split("/")[0]\n'
-        '        if "stills" in grp.lower():\n'
+        '        grp_l = grp.lower()\n'
+        '        if "pano360" in grp_l:\n'
+        '            return self.pano360_rgb_weight\n'
+        '        if "stills" in grp_l:\n'
         '            return self.stills_rgb_weight\n'
         '        base_grp = grp.rsplit("_shot", 1)[0] if "_shot" in grp else grp\n'
         '        return float(self.rgb_weight_map.get(grp, self.rgb_weight_map.get(base_grp, 1.0)))\n'
@@ -127,7 +134,7 @@ def _patch_colmap(src: str) -> str:
     if old_ds_body in src:
         src = src.replace(old_ds_body, new_ds_body, 1)
 
-    # 3. Load dynamic_masks, sky_masks, and DA3 depth in Dataset.__getitem__
+    # 3. Load dynamic_masks, sky_masks, DA3 depth, and DSINE surface normals in Dataset.__getitem__
     old_getitem = (
         '        mask = self.parser.mask_dict[camera_id]\n\n'
         '        if self.patch_size is not None:\n'
@@ -169,9 +176,29 @@ def _patch_colmap(src: str) -> str:
         '                    d_arr = d_arr[uy : uy + uh, ux : ux + uw]\n'
         '                if d_arr.shape[0] != img_h or d_arr.shape[1] != img_w:\n'
         '                    d_arr = cv2.resize(d_arr, (img_w, img_h), interpolation=cv2.INTER_LINEAR)\n'
-        '                da3_depth = d_arr\n\n'
+        '                da3_depth = d_arr\n'
+        '        normal_map = None\n'
+        '        if self.normal_dir:\n'
+        '            n_cand = os.path.join(self.normal_dir, os.path.splitext(image_name)[0] + ".npy")\n'
+        '            if os.path.isfile(n_cand):\n'
+        '                n_raw = np.load(n_cand)\n'
+        '                n_arr = (n_raw.astype(np.float32) / 127.0) if n_raw.dtype == np.int8 else n_raw.astype(np.float32)\n'
+        '                params = self.parser.params_dict[camera_id]\n'
+        '                if len(params) > 0:\n'
+        '                    mapx = self.parser.mapx_dict[camera_id]\n'
+        '                    mapy = self.parser.mapy_dict[camera_id]\n'
+        '                    if n_arr.shape[1] != mapx.shape[1] or n_arr.shape[0] != mapx.shape[0]:\n'
+        '                        n_arr = cv2.resize(n_arr, (mapx.shape[1], mapx.shape[0]), interpolation=cv2.INTER_LINEAR)\n'
+        '                    n_arr = cv2.remap(n_arr, mapx, mapy, cv2.INTER_LINEAR)\n'
+        '                    ux, uy, uw, uh = self.parser.roi_undist_dict[camera_id]\n'
+        '                    n_arr = n_arr[uy : uy + uh, ux : ux + uw]\n'
+        '                if n_arr.shape[0] != img_h or n_arr.shape[1] != img_w:\n'
+        '                    n_arr = cv2.resize(n_arr, (img_w, img_h), interpolation=cv2.INTER_LINEAR)\n'
+        '                n_norm = np.linalg.norm(n_arr, axis=-1, keepdims=True)\n'
+        '                n_arr = np.where(n_norm > 1e-4, n_arr / np.maximum(n_norm, 1e-6), 0.0).astype(np.float32)\n'
+        '                normal_map = n_arr\n\n'
         '        if self.patch_size is not None:\n'
-        '            # Random crop applied identically to image, masks, and DA3 depth.\n'
+        '            # Random crop applied identically to image, masks, DA3 depth, and DSINE normals.\n'
         '            h, w = image.shape[:2]\n'
         '            x = np.random.randint(0, max(w - self.patch_size, 1))\n'
         '            y = np.random.randint(0, max(h - self.patch_size, 1))\n'
@@ -182,6 +209,8 @@ def _patch_colmap(src: str) -> str:
         '                sky_mask = sky_mask[y : y + self.patch_size, x : x + self.patch_size]\n'
         '            if da3_depth is not None:\n'
         '                da3_depth = da3_depth[y : y + self.patch_size, x : x + self.patch_size]\n'
+        '            if normal_map is not None:\n'
+        '                normal_map = normal_map[y : y + self.patch_size, x : x + self.patch_size]\n'
         '            K[0, 2] -= x\n'
         '            K[1, 2] -= y'
     )
@@ -201,7 +230,9 @@ def _patch_colmap(src: str) -> str:
         '        if sky_mask is not None:\n'
         '            data["sky_mask"] = torch.from_numpy(np.ascontiguousarray(sky_mask)).bool()\n'
         '        if da3_depth is not None:\n'
-        '            data["da3_depth"] = torch.from_numpy(np.ascontiguousarray(da3_depth)).float()'
+        '            data["da3_depth"] = torch.from_numpy(np.ascontiguousarray(da3_depth)).float()\n'
+        '        if normal_map is not None:\n'
+        '            data["normal_map"] = torch.from_numpy(np.ascontiguousarray(normal_map)).float()'
     )
     if old_mask_assign in src:
         src = src.replace(old_mask_assign, new_mask_assign, 1)
@@ -216,7 +247,7 @@ def _patch_colmap(src: str) -> str:
 
 
 def _patch_simple_trainer(src: str) -> str:
-    # 1. Import patched colmap module + lightweight Sobel high-frequency edge loss helper
+    # 1. Import patched colmap module + Sobel edge loss + edge-guarded depth-to-normal helper
     sobel_helper = (
         'from colmap_casa3d import Dataset, Parser\n\n'
         'def _casa3d_sobel_edge_loss(pred: torch.Tensor, target: torch.Tensor, mask: Optional[torch.Tensor] = None) -> torch.Tensor:\n'
@@ -235,7 +266,41 @@ def _patch_simple_trainer(src: str) -> str:
         '    gx = F.conv2d(g, kx, padding=1, groups=3)\n'
         '    py = F.conv2d(p, ky, padding=1, groups=3)\n'
         '    gy = F.conv2d(g, ky, padding=1, groups=3)\n'
-        '    return 0.5 * (F.l1_loss(px, gx) + F.l1_loss(py, gy))'
+        '    return 0.5 * (F.l1_loss(px, gx) + F.l1_loss(py, gy))\n\n'
+        'def _casa3d_depth_to_normals(depths: torch.Tensor, Ks: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:\n'
+        '    """Derive camera-space outward normals (X=right, Y=down, Z=front; wall=(0,0,+1)) from rendered expected depth.\n'
+        '    Uses +cross(dP/du, dP/dv) matching baegwangbin/DSINE exactly, plus an 8% depth-discontinuity edge guard."""\n'
+        '    d = depths.squeeze(-1)\n'
+        '    B, H, W = d.shape\n'
+        '    device, dtype = d.device, d.dtype\n'
+        '    if H < 3 or W < 3:\n'
+        '        zeros = torch.zeros((B, H, W, 3), device=device, dtype=dtype)\n'
+        '        zeros[..., 2] = 1.0\n'
+        '        return zeros, torch.zeros((B, H, W), device=device, dtype=torch.bool)\n'
+        '    ys = (torch.arange(H, device=device, dtype=dtype) + 0.5).view(1, H, 1)\n'
+        '    xs = (torch.arange(W, device=device, dtype=dtype) + 0.5).view(1, 1, W)\n'
+        '    fx = Ks[:, 0, 0].view(B, 1, 1).clamp(min=1e-3)\n'
+        '    fy = Ks[:, 1, 1].view(B, 1, 1).clamp(min=1e-3)\n'
+        '    cx = Ks[:, 0, 2].view(B, 1, 1)\n'
+        '    cy = Ks[:, 1, 2].view(B, 1, 1)\n'
+        '    pts = torch.stack([(xs - cx) / fx * d, (ys - cy) / fy * d, d], dim=-1)\n'
+        '    dx = pts[:, 1:-1, 2:, :] - pts[:, 1:-1, :-2, :]\n'
+        '    dy = pts[:, 2:, 1:-1, :] - pts[:, :-2, 1:-1, :]\n'
+        '    cross = torch.linalg.cross(dx, dy, dim=-1)\n'
+        '    norm_inner = F.normalize(cross, p=2.0, dim=-1, eps=1e-8)\n'
+        '    d_c = d[:, 1:-1, 1:-1]\n'
+        '    d_l = d[:, 1:-1, :-2]\n'
+        '    d_r = d[:, 1:-1, 2:]\n'
+        '    d_t = d[:, :-2, 1:-1]\n'
+        '    d_b = d[:, 2:, 1:-1]\n'
+        '    pos_ok = (d_c > 1e-3) & (d_l > 1e-3) & (d_r > 1e-3) & (d_t > 1e-3) & (d_b > 1e-3)\n'
+        '    edge_ok = ((d_r - d_l).abs() < 0.08 * d_c) & ((d_b - d_t).abs() < 0.08 * d_c) & (cross.norm(dim=-1) > 1e-10)\n'
+        '    normals = torch.zeros((B, H, W, 3), device=device, dtype=dtype)\n'
+        '    normals[..., 2] = 1.0\n'
+        '    normals[:, 1:-1, 1:-1, :] = norm_inner\n'
+        '    valid = torch.zeros((B, H, W), device=device, dtype=torch.bool)\n'
+        '    valid[:, 1:-1, 1:-1] = pos_ok & edge_ok\n'
+        '    return normals, valid'
     )
     src = src.replace(
         'from datasets.colmap import Dataset, Parser',
@@ -249,16 +314,22 @@ def _patch_simple_trainer(src: str) -> str:
         '    # 3DGUT (unscented transform + eval 3D)\n'
         '    with_ut: bool = False\n'
         '    with_eval3d: bool = False\n\n'
-        '    # --- Casa3D v1.1.0 ONLINE-MAX Hyper-Realism Extensions ---\n'
+        '    # --- Casa3D v1.2.0 ONLINE-MAX Hyper-Realism Extensions ---\n'
         '    # Sky alpha-zero suppression weight (requires sky_masks + --random_bkgd)\n'
         '    sky_alpha_lambda: float = 0.0\n'
         '    # Precomputed Depth Anything 3 float16 .npy depth maps directory\n'
         '    da3_depth_dir: Optional[str] = None\n'
         '    # Weight for masked scale-invariant DA3 disparity correlation loss\n'
         '    da3_depth_lambda: float = 0.05\n'
+        '    # Precomputed DSINE camera-space int8 .npy surface normal maps directory\n'
+        '    normal_dir: Optional[str] = None\n'
+        '    # Weight for edge-guarded cosine + 0.5*L1 architectural surface normal loss\n'
+        '    normal_loss_lambda: float = 0.0\n'
+        '    # Step index where surface normal supervision activates after initial depth warm-up\n'
+        '    normal_start_step: int = 3000\n'
         '    # Urban-GS modality-balanced sampling + Solar Photometric Core RGB weights JSON\n'
         '    frame_weights_json: Optional[str] = None\n'
-        '    # Separate Solar Photometric Core RGB weighting (1.45x Hero/Stills, 0.35x Support) from 1.0x geometry/DA3\n'
+        '    # Separate Solar Photometric Core RGB weighting (1.45x Hero/Stills, 1.15x Pano360, 0.35x Support) from 1.0x geometry\n'
         '    solar_photometric_core: bool = False\n'
         '    # Late-stage native-4K 512px patch LPIPS perceptual sharpening weight (stateless self.lpips.net)\n'
         '    lpips_loss_lambda: float = 0.0\n'
@@ -276,7 +347,7 @@ def _patch_simple_trainer(src: str) -> str:
     if old_cfg_anchor in src:
         src = src.replace(old_cfg_anchor, new_cfg_anchor, 1)
 
-    # 3. Pass da3_depth_dir & frame_weights_json to Dataset and persist normalize_transform.json
+    # 3. Pass da3_depth_dir, normal_dir & frame_weights_json to Dataset and persist normalize_transform.json
     old_trainset = (
         '            self.trainset = Dataset(\n'
         '                self.parser,\n'
@@ -292,6 +363,7 @@ def _patch_simple_trainer(src: str) -> str:
         '                patch_size=cfg.patch_size,\n'
         '                load_depths=cfg.depth_loss,\n'
         '                da3_depth_dir=cfg.da3_depth_dir,\n'
+        '                normal_dir=cfg.normal_dir,\n'
         '                frame_weights_json=cfg.frame_weights_json,\n'
         '            )\n'
         '            if world_rank == 0 and cfg.save_normalize_transform:\n'
@@ -391,15 +463,15 @@ def _patch_simple_trainer(src: str) -> str:
     if old_loader in src:
         src = src.replace(old_loader, new_loader, 1)
 
-    # 5. Request RGB+ED when da3_depth_dir is active
+    # 5. Request RGB+ED when DA3 depth or DSINE surface normal supervision is active
     old_render_mode = '                render_mode="RGB+ED" if cfg.depth_loss else "RGB",'
     new_render_mode = (
-        '                render_mode="RGB+ED" if (cfg.depth_loss or ("da3_depth" in data and cfg.da3_depth_lambda > 0)) else "RGB",'
+        '                render_mode="RGB+ED" if (cfg.depth_loss or ("da3_depth" in data and cfg.da3_depth_lambda > 0) or ("normal_map" in data and cfg.normal_loss_lambda > 0 and step >= cfg.normal_start_step)) else "RGB",'
     )
     if old_render_mode in src:
         src = src.replace(old_render_mode, new_render_mode, 1)
 
-    # 6. Guard masked L1 loss + inject Solar Core RGB weight, Late-Stage LPIPS/Edge Finisher, Sky Alpha-Zero & DA3
+    # 6. Guard masked L1 loss + inject Solar Core RGB weight, Late-Stage LPIPS/Edge Finisher, Sky Alpha-Zero, DA3 & DSINE Normals
     old_loss_block = (
         '            if masks is not None:\n'
         '                # Exclude masked pixels (e.g. ego vehicle) from L1.\n'
@@ -477,7 +549,27 @@ def _patch_simple_trainer(src: str) -> str:
         '                    g_c = g_disp - g_disp.mean()\n'
         '                    denom = (p_c.norm() * g_c.norm()).clamp(min=1e-6)\n'
         '                    pearson_loss = 1.0 - (p_c * g_c).sum() / denom\n'
-        '                    loss = loss + cfg.da3_depth_lambda * pearson_loss'
+        '                    loss = loss + cfg.da3_depth_lambda * pearson_loss\n'
+        '            if (\n'
+        '                "normal_map" in data\n'
+        '                and depths is not None\n'
+        '                and cfg.normal_loss_lambda > 0.0\n'
+        '                and step >= cfg.normal_start_step\n'
+        '            ):\n'
+        '                # Dense DSINE/depth-derived architectural normal supervision (full 1.0x across ALL views)\n'
+        '                gt_n = data["normal_map"].to(device)\n'
+        '                pred_n, valid_n = _casa3d_depth_to_normals(depths, Ks)\n'
+        '                valid_n = valid_n & (gt_n.norm(dim=-1) > 0.5) & torch.isfinite(gt_n).all(dim=-1)\n'
+        '                if masks is not None:\n'
+        '                    valid_n = valid_n & masks\n'
+        '                if sky_mask is not None:\n'
+        '                    valid_n = valid_n & (~sky_mask)\n'
+        '                if int(valid_n.sum()) > 128:\n'
+        '                    pn_v = pred_n[valid_n]\n'
+        '                    gn_v = F.normalize(gt_n[valid_n], p=2.0, dim=-1, eps=1e-6)\n'
+        '                    cos_loss = (1.0 - (pn_v * gn_v).sum(dim=-1)).mean()\n'
+        '                    l1_n_loss = F.l1_loss(pn_v, gn_v)\n'
+        '                    loss = loss + cfg.normal_loss_lambda * (cos_loss + 0.5 * l1_n_loss)'
     )
     if old_after_lerp in src:
         src = src.replace(old_after_lerp, new_after_lerp, 1)
@@ -610,6 +702,217 @@ def main() -> None:
             np.save(out_npy, depth.astype(np.float16))
             if idx % 100 == 0 or idx == len(pending):
                 print(f"[DA3] Progress: {idx}/{len(pending)}")
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+PRECOMPUTE_NORMALS_SCRIPT = r'''#!/usr/bin/env python3
+"""Precompute dense architectural surface normals via DSINE (CVPR 2024) with real COLMAP intrinsics.
+
+Coordinate & sign convention (matching baegwangbin/DSINE exactly):
+  - Right-handed OpenCV camera frame (X=right, Y=down, Z=front).
+  - Outward normals: fronto-parallel wall facing camera = (0, 0, +1).
+  - Saved as int8 quantized (H, W, 3) .npy (scale 127 -> <0.4 deg error, 2x smaller than float16).
+
+Uses `predictor.infer_tensor(img_t, intrins=K_t)` directly because upstream `hugoycj/DSINE-hub`
+`infer_pil()` drops the `intrins` argument. If DSINE weights or CUDA are unavailable, falls back
+seamlessly to bilateral-smoothed DA3 depth-derived outward normals via `+cross(dP/du, dP/dv)`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+
+def _load_colmap_intrinsics(sparse_dir: Path | None) -> dict[str, tuple[float, float, float, float, int, int]]:
+    """Read calibrated (fx, fy, cx, cy, width, height) per image from COLMAP sparse/0 via pycolmap."""
+    out: dict[str, tuple[float, float, float, float, int, int]] = {}
+    if sparse_dir is None or not sparse_dir.is_dir():
+        return out
+    try:
+        import pycolmap  # type: ignore[import-not-found]
+
+        recon = pycolmap.Reconstruction(str(sparse_dir))
+        for img in recon.images.values():
+            cam = recon.cameras.get(img.camera_id)
+            if cam is None:
+                continue
+            try:
+                K = np.asarray(cam.calibration_matrix(), dtype=np.float64)
+                fx, fy, cx, cy = float(K[0, 0]), float(K[1, 1]), float(K[0, 2]), float(K[1, 2])
+            except Exception:
+                fx = float(getattr(cam, "focal_length_x", getattr(cam, "focal_length", cam.width * 0.85)))
+                fy = float(getattr(cam, "focal_length_y", fx))
+                cx = float(getattr(cam, "principal_point_x", cam.width * 0.5))
+                cy = float(getattr(cam, "principal_point_y", cam.height * 0.5))
+            rec = (fx, fy, cx, cy, int(cam.width), int(cam.height))
+            norm_name = str(img.name).replace("\\", "/")
+            out[norm_name] = rec
+            out[Path(norm_name).name] = rec
+    except Exception as exc:
+        print(f"[DSINE] COLMAP intrinsics lookup skipped ({exc}); using FOV fallback.")
+    return out
+
+
+def _resolve_K(
+    rel_posix: str,
+    rw: int,
+    rh: int,
+    intrins_map: dict[str, tuple[float, float, float, float, int, int]],
+) -> np.ndarray:
+    rec = intrins_map.get(rel_posix) or intrins_map.get(Path(rel_posix).name)
+    if rec is not None and rec[4] > 0 and rec[5] > 0:
+        fx, fy, cx, cy, cw, ch = rec
+        sx = rw / float(cw)
+        sy = rh / float(ch)
+        return np.array(
+            [[fx * sx, 0.0, cx * sx], [0.0, fy * sy, cy * sy], [0.0, 0.0, 1.0]],
+            dtype=np.float32,
+        )
+    if "pano360" in rel_posix.lower():
+        f = 0.5 * float(max(rw, rh))
+    else:
+        f = (0.5 * float(max(rw, rh))) / math.tan(math.radians(30.0))
+    return np.array(
+        [[f, 0.0, 0.5 * rw - 0.5], [0.0, f, 0.5 * rh - 0.5], [0.0, 0.0, 1.0]],
+        dtype=np.float32,
+    )
+
+
+def _normals_from_depth_np(depth: np.ndarray, K: np.ndarray) -> np.ndarray:
+    """Derive DSINE-convention outward normals (+cross(dP/du, dP/dv), wall=(0,0,+1)) from a 2D depth map."""
+    d = np.asarray(depth, dtype=np.float32)
+    h, w = d.shape[:2]
+    if h < 3 or w < 3:
+        out = np.zeros((h, w, 3), dtype=np.float32)
+        out[..., 2] = 1.0
+        return out
+    try:
+        import cv2  # type: ignore
+
+        d = cv2.bilateralFilter(d, d=5, sigmaColor=0.15, sigmaSpace=5.0)
+    except Exception:
+        pass
+    xs = (np.arange(w, dtype=np.float32) + 0.5)[None, :]
+    ys = (np.arange(h, dtype=np.float32) + 0.5)[:, None]
+    fx = max(float(K[0, 0]), 1e-3)
+    fy = max(float(K[1, 1]), 1e-3)
+    cx = float(K[0, 2])
+    cy = float(K[1, 2])
+    pts = np.stack([(xs - cx) / fx * d, (ys - cy) / fy * d, d], axis=-1)
+    dx = pts[1:-1, 2:, :] - pts[1:-1, :-2, :]
+    dy = pts[2:, 1:-1, :] - pts[:-2, 1:-1, :]
+    cross = np.cross(dx, dy)
+    norm = np.linalg.norm(cross, axis=-1, keepdims=True)
+    inner = np.where(norm > 1e-8, cross / np.maximum(norm, 1e-8), np.array([0.0, 0.0, 1.0], dtype=np.float32))
+    out = np.zeros((h, w, 3), dtype=np.float32)
+    out[..., 2] = 1.0
+    out[1:-1, 1:-1, :] = inner
+    return out
+
+
+def _load_dsine_predictor():
+    import torch
+
+    if not torch.cuda.is_available():
+        return None
+    try:
+        predictor = torch.hub.load("hugoycj/DSINE-hub", "DSINE", trust_repo=True)
+        return predictor
+    except Exception as exc:
+        print(f"[DSINE] torch.hub DSINE unavailable ({exc}); falling back to DA3 depth-derived normals.")
+        return None
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--images-dir", required=True)
+    parser.add_argument("--out-dir", required=True)
+    parser.add_argument("--sparse-dir", default="")
+    parser.add_argument("--da3-depth-dir", default="")
+    parser.add_argument("--max-edge", type=int, default=1024)
+    args = parser.parse_args()
+
+    images_root = Path(args.images_dir)
+    out_root = Path(args.out_dir)
+    out_root.mkdir(parents=True, exist_ok=True)
+    sparse_dir = Path(args.sparse_dir) if args.sparse_dir else None
+    da3_root = Path(args.da3_depth_dir) if args.da3_depth_dir else None
+
+    exts = {".jpg", ".jpeg", ".png"}
+    image_paths = sorted(p for p in images_root.rglob("*") if p.is_file() and p.suffix.lower() in exts)
+    pending: list[tuple[Path, Path, Path]] = []
+    for img_path in image_paths:
+        rel = img_path.relative_to(images_root)
+        out_npy = out_root / rel.with_suffix(".npy")
+        if not out_npy.is_file():
+            pending.append((img_path, rel, out_npy))
+
+    if not pending:
+        print(f"[DSINE] All {len(image_paths)} surface normal maps already cached in {out_root}")
+        return
+
+    intrins_map = _load_colmap_intrinsics(sparse_dir)
+    predictor = _load_dsine_predictor()
+
+    if predictor is not None:
+        import torch
+
+        print(f"[DSINE] Computing calibrated architectural normals for {len(pending)} images via DSINE-hub on CUDA...")
+        with torch.inference_mode():
+            for idx, (img_path, rel, out_npy) in enumerate(pending, start=1):
+                out_npy.parent.mkdir(parents=True, exist_ok=True)
+                pil_img = Image.open(img_path).convert("RGB")
+                w, h = pil_img.size
+                scale = min(1.0, args.max_edge / float(max(w, h)))
+                rw = max(32, int(round(w * scale)))
+                rh = max(32, int(round(h * scale)))
+                pil_small = pil_img.resize((rw, rh), Image.BILINEAR) if scale < 1.0 else pil_img
+
+                K_np = _resolve_K(rel.as_posix(), rw, rh, intrins_map)
+                img_np = np.asarray(pil_small, dtype=np.float32) / 255.0
+                img_t = torch.from_numpy(img_np).permute(2, 0, 1).unsqueeze(0).to(predictor.device)
+                K_t = torch.from_numpy(K_np).unsqueeze(0).to(predictor.device)
+
+                # Call infer_tensor directly with K_t.clone() (infer_pil drops intrins; infer_tensor mutates K in-place)
+                pred_norm = predictor.infer_tensor(img_t, intrins=K_t.clone())  # [1, 3, H, W]
+                n_hw3 = pred_norm[0].permute(1, 2, 0).detach().cpu().float().numpy()
+                n_hw3 = np.nan_to_num(n_hw3, nan=0.0, posinf=0.0, neginf=0.0)
+                n_len = np.linalg.norm(n_hw3, axis=-1, keepdims=True)
+                n_hw3 = np.where(n_len > 1e-6, n_hw3 / np.maximum(n_len, 1e-6), 0.0)
+                q_int8 = np.clip(np.round(n_hw3 * 127.0), -127, 127).astype(np.int8)
+                np.save(out_npy, q_int8)
+                if idx % 100 == 0 or idx == len(pending):
+                    print(f"[DSINE] Progress: {idx}/{len(pending)}")
+        return
+
+    if da3_root is not None and da3_root.is_dir():
+        print(f"[DSINE Fallback] Deriving outward surface normals from DA3 depth maps in {da3_root}...")
+        saved = 0
+        for idx, (_img_path, rel, out_npy) in enumerate(pending, start=1):
+            d_path = da3_root / rel.with_suffix(".npy")
+            if not d_path.is_file():
+                continue
+            out_npy.parent.mkdir(parents=True, exist_ok=True)
+            depth = np.load(d_path).astype(np.float32)
+            dh, dw = depth.shape[:2]
+            K_np = _resolve_K(rel.as_posix(), dw, dh, intrins_map)
+            n_hw3 = _normals_from_depth_np(depth, K_np)
+            q_int8 = np.clip(np.round(n_hw3 * 127.0), -127, 127).astype(np.int8)
+            np.save(out_npy, q_int8)
+            saved += 1
+            if idx % 200 == 0 or idx == len(pending):
+                print(f"[DSINE Fallback] Progress: {idx}/{len(pending)} (saved {saved})")
+    else:
+        print("[DSINE] Neither CUDA DSINE nor DA3 depth fallback available; skipping normal precompute cleanly.")
 
 
 if __name__ == "__main__":
@@ -840,6 +1143,7 @@ def _build_camera_group_weights(zone: ZoneConfig) -> dict[str, Any]:
         "target_drone_sampling_prob": 0.33,
         "solar_photometric_core": bool(zone.pipeline.enable_solar_photometric_core),
         "stills_rgb_loss_weight": 1.45,
+        "pano360_rgb_loss_weight": 1.15,
         "camera_groups": groups,
     }
 
@@ -923,6 +1227,16 @@ def build_gsplat_command(
         ])
     elif p.enable_depth_loss:
         cmd.extend(["--depth_loss", "--depth_lambda", "1e-2"])
+
+    if p.enable_normal_prior and p.normal_loss_lambda > 0.0 and use_patched_trainer:
+        cmd.extend([
+            "--normal_dir",
+            str(out_dir / "normal_maps"),
+            "--normal_loss_lambda",
+            f"{p.normal_loss_lambda:.4f}",
+            "--normal_start_step",
+            str(int(p.normal_start_step)),
+        ])
 
     if use_patched_trainer:
         cmd.extend([
@@ -1072,7 +1386,7 @@ def run_train_3dgut(
     *,
     dry_run: bool = True,
 ) -> dict[str, Any]:
-    """Generate patched gsplat 3DGUT/PPISP/DA3/Solar-Core/LPIPS-Edge training scripts + 3DGRUT RT script."""
+    """Generate patched gsplat 3DGUT/PPISP/DA3/DSINE-Normals/Solar-Core/LPIPS-Edge training scripts + 3DGRUT RT script."""
     p = zone.pipeline
     out_dir = workdir / "04_splats"
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1085,6 +1399,10 @@ def run_train_3dgut(
     da3_script = out_dir / "precompute_da3_depths.py"
     da3_script.write_text(PRECOMPUTE_DA3_SCRIPT, encoding="utf-8")
     da3_script.chmod(0o755)
+
+    normal_script = out_dir / "precompute_normals.py"
+    normal_script.write_text(PRECOMPUTE_NORMALS_SCRIPT, encoding="utf-8")
+    normal_script.chmod(0o755)
 
     invert_script = out_dir / "invert_normalize_ply.py"
     invert_script.write_text(INVERT_NORMALIZE_PLY_SCRIPT, encoding="utf-8")
@@ -1143,6 +1461,17 @@ python3 "{da3_script}" \\
   --out-dir "{out_dir / 'da3_depths'}"
 """
 
+    normal_block = ""
+    if p.enable_normal_prior and p.normal_loss_lambda > 0.0:
+        normal_block = f"""
+# 2b) Precompute dense calibrated architectural surface normals via DSINE (with DA3 fallback)
+python3 "{normal_script}" \\
+  --images-dir "{workdir / '03_poses' / 'images'}" \\
+  --out-dir "{out_dir / 'normal_maps'}" \\
+  --sparse-dir "{workdir / '03_poses' / 'sparse' / '0'}" \\
+  --da3-depth-dir "{out_dir / 'da3_depths'}"
+"""
+
     if use_ctf:
         train_block = f"""# 3) Coarse-to-Fine 3DGS Training (1080p global geometry lock -> 4K native + LPIPS/Sobel Edge Finisher)
 COARSE_TO_FINE="${{COARSE_TO_FINE:-1}}"
@@ -1163,7 +1492,7 @@ fi"""
     script_body = f"""#!/usr/bin/env bash
 set -euo pipefail
 
-# Casa3D Stage 4 (v1.1.0 ONLINE-MAX) — gsplat v1.6+ / MCMC / PPISP / DA3 / Solar Core / LPIPS+Edge Finisher
+# Casa3D Stage 4 (v1.2.0 ONLINE-MAX) — gsplat v1.6+ / MCMC / PPISP / DA3 / DSINE Normals / Solar Core / LPIPS+Edge Finisher
 GSPLAT_EXAMPLES="${{GSPLAT_EXAMPLES:-/opt/gsplat/examples}}"
 PATCHED_DIR="{out_dir / 'trainer_casa3d'}"
 export PYTHONPATH="$PATCHED_DIR:$GSPLAT_EXAMPLES:${{PYTHONPATH:-}}"
@@ -1194,9 +1523,9 @@ if [ -d "{workdir / '02_masks' / 'sky_masks'}" ]; then
   ln -sfn "{workdir / '02_masks' / 'sky_masks'}" "{workdir / '03_poses' / 'sky_masks'}"
 fi
 
-# 1) Generate Casa3D-patched gsplat trainer (masks + DA3 + Solar Core + LPIPS/Sobel Finisher + Urban-GS + transform)
+# 1) Generate Casa3D-patched gsplat trainer (masks + DA3 + DSINE Normals + Solar Core + LPIPS/Sobel + Urban-GS + transform)
 python3 "{patch_script}" --gsplat-examples "$GSPLAT_EXAMPLES" --out-dir "$PATCHED_DIR"
-{da3_block}
+{da3_block}{normal_block}
 {train_block}
 
 # 4) Invert parser.transform back to canonical Casablanca ENU Z-up PLY (positions + scales + quats + Wigner-D SH)
@@ -1258,6 +1587,7 @@ fi
             "ppisp_appearance_harmonization": p.enable_ppisp,
             "ppisp_controller_disabled_for_ply": p.enable_ppisp,
             "da3_dense_depth_supervision": p.enable_da3_depth,
+            "dsine_surface_normal_supervision": bool(p.enable_normal_prior and p.normal_loss_lambda > 0.0),
             "sky_alpha_zero_loss": p.enable_sky_alpha_loss,
             "solar_photometric_core": p.enable_solar_photometric_core,
             "late_stage_lpips_edge_finisher": p.enable_lpips_edge_finisher,
@@ -1270,6 +1600,7 @@ fi
         "rt_3dgrut_script": str(rt_script),
         "patch_script": str(patch_script),
         "da3_script": str(da3_script),
+        "normal_script": str(normal_script),
         "invert_script": str(invert_script),
         "latest_splat_manifest": str(latest_splat_path),
         "cli_preview": " ".join(fine_cmd if use_ctf else single_pass_cmd),

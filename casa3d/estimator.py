@@ -133,19 +133,22 @@ def estimate_build(
         steps = zone.pipeline.gsplat_steps
         passes = zone.pipeline.difix_passes if difix_passes is None else int(difix_passes)
         use_seedvr2 = bool(zone.pipeline.enable_seedvr2_restore)
+        use_normals = bool(zone.pipeline.enable_normal_prior and zone.pipeline.normal_loss_lambda > 0.0)
 
         if quality_profile == "max":
-            base_frames = max(base_frames, 3600)
+            base_frames = max(base_frames, 4000)
             base_splats = max(base_splats, 10_000_000)
             steps = max(steps, 60_000)
             use_seedvr2 = True
+            use_normals = True
             if difix_passes is None:
                 passes = max(passes, 4)
         elif quality_profile == "ultra":
-            base_frames = max(base_frames, 3000)
+            base_frames = max(base_frames, 3200)
             base_splats = max(base_splats, 6_500_000)
             steps = max(steps, 45_000)
             use_seedvr2 = True
+            use_normals = True
             if difix_passes is None:
                 passes = max(passes, 3)
         elif quality_profile == "standard":
@@ -162,16 +165,17 @@ def estimate_build(
         eff_length = corridor_length_m
         profile = quality_profile or "standard"
         scale = max(0.35, eff_length / 450.0)
+        use_normals = True
         if profile == "max":
             width_px = 3840
-            frames = int(round(3600 * scale + (450 if include_field_360 else 0)))
+            frames = int(round(4000 * scale + (450 if include_field_360 else 0)))
             splats = int(round(10_000_000 * (scale ** 0.85) * (1.10 if include_field_360 else 1.0)))
             steps = 60_000
             passes = 4 if difix_passes is None else int(difix_passes)
             use_seedvr2 = True
         elif profile == "ultra":
             width_px = 3840
-            frames = int(round(3000 * scale + (450 if include_field_360 else 0)))
+            frames = int(round(3200 * scale + (450 if include_field_360 else 0)))
             splats = int(round(6_500_000 * (scale ** 0.85) * (1.10 if include_field_360 else 1.0)))
             steps = 45_000
             passes = 3 if difix_passes is None else int(difix_passes)
@@ -188,7 +192,7 @@ def estimate_build(
     ply_mb = (splats * 248) / (1024 * 1024)
     spz_mb = (splats * 24) / (1024 * 1024)
 
-    # Real VRAM envelope for gsplat v1.6+ MCMC + 3DGUT + PPISP + DA3 + 512px LPIPS/Edge Finisher:
+    # Real VRAM envelope for gsplat v1.6+ MCMC + 3DGUT + PPISP + DA3 + DSINE Normals + 512px LPIPS/Edge Finisher:
     # - ULTRA (6.5M splats @ 4K, --packed --sh_fp16 --visible_adam --eval_steps -1): ~36-38 GB peak (fits 48GB L40S / 80-96GB)
     # - MAX (10M splats @ 4K + SeedVR2 7B tiled): ~49-53 GB peak (fits 80GB A100/H100 & 96GB GCP G4; OOM on 24GB/48GB)
     res_factor = (width_px / 1920.0) ** 2
@@ -201,7 +205,7 @@ def estimate_build(
     peak_vram = round(base_vram + splat_state_vram + framebuffer_vram + finisher_vram + difix_overhead_vram, 1)
     fits = peak_vram <= (vram_cap - 1.5)
 
-    # Host RAM (without --cache_images) and peak disk (accounting for optional SeedVR2 restored 4K cache)
+    # Host RAM (without --cache_images) and peak disk (accounting for SeedVR2 cache + DA3 depths + int8 DSINE normals)
     peak_host_ram_gb = round(
         max(32.0, 22.0 + (frames / 1000.0) * (11.0 if width_px >= 3000 else 5.5)),
         1,
@@ -209,13 +213,15 @@ def estimate_build(
     raw_frame_gb = frames * (0.048 if width_px >= 3000 else 0.016)
     restored_frame_gb = (frames * (0.024 if width_px >= 3000 else 0.008)) if use_seedvr2 else 0.0
     da3_depth_gb = frames * (0.016 if width_px >= 3000 else 0.005)
+    normal_maps_gb = (frames * 0.002) if use_normals else 0.0
     ckpt_and_export_gb = (ply_mb * 6.5) / 1024.0
-    estimated_disk_gb = round(45.0 + raw_frame_gb + restored_frame_gb + da3_depth_gb + ckpt_and_export_gb, 1)
+    estimated_disk_gb = round(45.0 + raw_frame_gb + restored_frame_gb + da3_depth_gb + normal_maps_gb + ckpt_and_export_gb, 1)
 
-    # Realistic end-to-end runtime (MAX 4K/10M/60k/SeedVR2-7B/4x Difix+Fixer = ~4.5-5.5h on GCP G4 / H100)
+    # Realistic end-to-end runtime (MAX 4K/10M/60k/SeedVR2-7B/DSINE/4x Difix+Fixer = ~5.0-5.8h on GCP G4 / H100)
     res_time_factor = 0.55 + 0.45 * (width_px / 1920.0)
     corridor_scale = max(0.35, eff_length / 450.0)
     seedvr2_factor = 1.45 if profile == "max" else 1.0
+    normal_time_factor = 1.06 if use_normals else 1.0
     stages = {
         "s00_osm_prior": 0.5,
         "s01_video_ingest": round((10.0 + 6.5 * (width_px / 1920.0)) * corridor_scale, 1),
@@ -230,7 +236,7 @@ def estimate_build(
         if use_seedvr2
         else 0.0,
         "s04_da3_gsplat_train": round(
-            (34.0 * (splats / 3_200_000.0) * (steps / 30_000.0) * res_time_factor) / speed, 1
+            (34.0 * (splats / 3_200_000.0) * (steps / 30_000.0) * res_time_factor * normal_time_factor) / speed, 1
         ),
         "s05_difix3d_refine": round(
             (17.5 * passes * corridor_scale * (0.75 + 0.25 * (width_px / 1920.0))) / speed, 1

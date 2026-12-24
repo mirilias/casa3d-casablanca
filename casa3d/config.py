@@ -75,6 +75,11 @@ class PipelineParams:
     enable_mapillary_stills: bool = True
     enable_wikimedia_stills: bool = True
     enable_kartaview_stills: bool = True
+    enable_panoramax_stills: bool = True
+    enable_flickr_stills: bool = True
+    enable_pano360_reproject: bool = True
+    pano360_out_size_px: int = 1280
+    pano360_max_panos: int = 40
     mapillary_min_megapixels: float = 4.0
     enable_seedvr2_restore: bool = False
     seedvr2_model: str = "seedvr2_ema_3b_fp16.safetensors"
@@ -94,6 +99,9 @@ class PipelineParams:
     enable_ppisp: bool = True
     enable_depth_loss: bool = True
     enable_da3_depth: bool = True
+    enable_normal_prior: bool = True
+    normal_loss_lambda: float = 0.04
+    normal_start_step: int = 3000
     enable_sky_alpha_loss: bool = True
     enable_solar_photometric_core: bool = True
     enable_lpips_edge_finisher: bool = True
@@ -148,6 +156,10 @@ class ZoneConfig:
             raise ValueError("seedvr2_blend_alpha must be in [0.0, 1.0].")
         if not (0.0 <= self.pipeline.finisher_start_frac <= 1.0):
             raise ValueError("finisher_start_frac must be in [0.0, 1.0].")
+        if self.pipeline.pano360_out_size_px < 256:
+            raise ValueError("pano360_out_size_px must be >= 256.")
+        if self.pipeline.normal_loss_lambda < 0.0:
+            raise ValueError("normal_loss_lambda must be >= 0.0.")
         valid_sfm = {"colmap_global", "glomap", "colmap_incremental", "colmap"}
         if self.pipeline.sfm_backend not in valid_sfm:
             raise ValueError(

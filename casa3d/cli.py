@@ -83,11 +83,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     for name, desc in [
         ("osm", "Etape 0: Empreintes OSM 3D + maillage OBJ metrique + ancre Cesium"),
-        ("ingest", "Etape 1: Telechargement 4K SDR/HDR-safe YouTube + photos HD Mapillary/Wikimedia/KartaView"),
+        ("ingest", "Etape 1: Telechargement 4K SDR/HDR-safe YouTube + photos HD & depliage 360°->pinhole (Mapillary/Panoramax/KartaView/Wikimedia/Flickr)"),
         ("mask", "Etape 2: Masquage dynamique IA (Grounded-SAM 2 + SegFormer ciel 0px)"),
         ("poses", "Etape 3: Poses multi-videos (hloc ALIKED+LightGlue+RoMa v2 + COLMAP 4.2 global_mapper) + Sim(3)"),
         ("restore", "Etape 3.5: Restauration video temporelle post-SfM SeedVR2 (ICLR 2026) avec mix conservateur"),
-        ("train", "Etape 4: Entrainement gsplat 3DGUT / 3DGRUT + Solar Core + LPIPS/Edge Finisher + PPISP + DA3"),
+        ("train", "Etape 4: Entrainement gsplat 3DGUT / 3DGRUT + Solar Core + LPIPS/Edge Finisher + PPISP + DA3 + normales DSINE"),
         ("refine", "Etape 5: Raffinage generatif 360° NVIDIA Difix3D+ (difix_ref) + NVIDIA Fixer (Cosmos V2)"),
         ("export", "Etape 6: Export ENU->RUB, SPZ v4, Spark 2.4 RAD LoD, OGC 3D Tiles 1.1, UE 5.8 et Viewer 360°"),
     ]:
@@ -105,14 +105,18 @@ def _apply_quality_override(zone: ZoneConfig, quality: str | None) -> None:
     if quality == "max":
         zone.pipeline.quality_profile = "max"
         zone.pipeline.max_image_width_px = 3840
-        zone.pipeline.target_max_frames = max(zone.pipeline.target_max_frames, 3600)
+        zone.pipeline.target_max_frames = max(zone.pipeline.target_max_frames, 4000)
         zone.pipeline.gsplat_max_splats = max(zone.pipeline.gsplat_max_splats, 10_000_000)
         zone.pipeline.gsplat_steps = max(zone.pipeline.gsplat_steps, 60_000)
         zone.pipeline.difix_passes = max(zone.pipeline.difix_passes, 4)
         zone.pipeline.difix_novel_views = max(zone.pipeline.difix_novel_views, 128)
+        zone.pipeline.enable_pano360_reproject = True
+        zone.pipeline.pano360_max_panos = max(zone.pipeline.pano360_max_panos, 60)
         zone.pipeline.enable_seedvr2_restore = True
         zone.pipeline.seedvr2_model = "seedvr2_ema_7b_fp16.safetensors"
         zone.pipeline.enable_solar_photometric_core = True
+        zone.pipeline.enable_normal_prior = True
+        zone.pipeline.normal_loss_lambda = max(zone.pipeline.normal_loss_lambda, 0.05)
         zone.pipeline.enable_lpips_edge_finisher = True
         zone.pipeline.lpips_loss_lambda = max(zone.pipeline.lpips_loss_lambda, 0.06)
         zone.pipeline.edge_loss_lambda = max(zone.pipeline.edge_loss_lambda, 0.04)
@@ -121,13 +125,15 @@ def _apply_quality_override(zone: ZoneConfig, quality: str | None) -> None:
     elif quality == "ultra":
         zone.pipeline.quality_profile = "ultra"
         zone.pipeline.max_image_width_px = 3840
-        zone.pipeline.target_max_frames = max(zone.pipeline.target_max_frames, 3000)
+        zone.pipeline.target_max_frames = max(zone.pipeline.target_max_frames, 3200)
         zone.pipeline.gsplat_max_splats = max(zone.pipeline.gsplat_max_splats, 6_500_000)
         zone.pipeline.gsplat_steps = max(zone.pipeline.gsplat_steps, 45_000)
         zone.pipeline.difix_passes = max(zone.pipeline.difix_passes, 3)
         zone.pipeline.difix_novel_views = max(zone.pipeline.difix_novel_views, 96)
+        zone.pipeline.enable_pano360_reproject = True
         zone.pipeline.enable_seedvr2_restore = True
         zone.pipeline.enable_solar_photometric_core = True
+        zone.pipeline.enable_normal_prior = True
         zone.pipeline.enable_lpips_edge_finisher = True
         zone.pipeline.enable_360_difix_sweeps = True
     elif quality == "standard":
@@ -138,8 +144,10 @@ def _apply_quality_override(zone: ZoneConfig, quality: str | None) -> None:
         zone.pipeline.gsplat_steps = min(zone.pipeline.gsplat_steps, 30_000)
         zone.pipeline.difix_passes = min(zone.pipeline.difix_passes, 2)
         zone.pipeline.difix_novel_views = min(zone.pipeline.difix_novel_views, 48)
+        zone.pipeline.pano360_max_panos = min(zone.pipeline.pano360_max_panos, 20)
         zone.pipeline.enable_seedvr2_restore = False
         zone.pipeline.enable_cosmos_fixer_final_pass = False
+        zone.pipeline.normal_loss_lambda = min(zone.pipeline.normal_loss_lambda, 0.03)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

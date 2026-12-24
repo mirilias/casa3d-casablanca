@@ -28,10 +28,16 @@ from casa3d.geo import (
     wgs84_to_enu,
 )
 from casa3d.stages.s01_video_ingest import (
+    PANO360_VIEW_SPECS,
+    build_flickr_cc_query_url,
+    build_kartaview_v2_pano_query_url,
     build_kartaview_v2_query_url,
+    build_mapillary_v4_pano_query_url,
     build_mapillary_v4_query_url,
+    build_panoramax_stac_query_url,
     build_wikimedia_geosearch_url,
     compute_image_metrics,
+    reproject_equirect_to_pinhole_views,
     run_video_ingest,
     score_and_select_frames,
 )
@@ -83,7 +89,7 @@ def _camera_center_from_colmap(
 
 class TestCasa3DPipeline(unittest.TestCase):
     def test_version_and_curated_casablanca_zones(self) -> None:
-        self.assertEqual(casa3d.__version__, "1.1.1")
+        self.assertEqual(casa3d.__version__, "1.2.0")
 
         zones = list_zones()
         ids = {z.zone_id for z in zones}
@@ -91,14 +97,16 @@ class TestCasa3DPipeline(unittest.TestCase):
         self.assertIn("casa_anfa_cfc", ids)
 
         twin = load_zone_config("twin_center_massira")
-        # 16 coherent post-renovation 2025-2026 sources (5 Solar Hero Core + 3 Drone Core + 8 Support)
-        self.assertEqual(len(twin.youtube_sources), 16)
+        # 21 coherent post-renovation 2025-2026 sources (5 Solar Hero Core + 3 Drone Core + 13 Support)
+        self.assertEqual(len(twin.youtube_sources), 21)
         modalities = {s.modality for s in twin.youtube_sources}
         self.assertTrue({"walking", "driving", "drone"}.issubset(modalities))
         hero_sources = [s for s in twin.youtube_sources if s.photometric_role == "hero_core"]
+        drone_sources = [s for s in twin.youtube_sources if s.photometric_role == "drone_core"]
         support_sources = [s for s in twin.youtube_sources if s.photometric_role == "support"]
-        self.assertGreaterEqual(len(hero_sources), 4)
-        self.assertGreaterEqual(len(support_sources), 4)
+        self.assertEqual(len(hero_sources), 5)
+        self.assertEqual(len(drone_sources), 3)
+        self.assertEqual(len(support_sources), 13)
         self.assertTrue(all(s.rgb_loss_weight >= 1.3 for s in hero_sources))
         self.assertTrue(all(s.rgb_loss_weight <= 0.5 for s in support_sources))
         self.assertEqual(twin.pipeline.quality_profile, "ultra")
@@ -108,6 +116,10 @@ class TestCasa3DPipeline(unittest.TestCase):
         self.assertEqual(twin.pipeline.difix_passes, 3)
         self.assertEqual(twin.pipeline.difix_novel_views, 96)
         self.assertTrue(twin.pipeline.enable_kartaview_stills)
+        self.assertTrue(twin.pipeline.enable_panoramax_stills)
+        self.assertTrue(twin.pipeline.enable_flickr_stills)
+        self.assertTrue(twin.pipeline.enable_pano360_reproject)
+        self.assertTrue(twin.pipeline.enable_normal_prior)
         self.assertTrue(twin.pipeline.enable_seedvr2_restore)
         self.assertTrue(twin.pipeline.enable_solar_photometric_core)
         self.assertTrue(twin.pipeline.enable_lpips_edge_finisher)
@@ -126,6 +138,9 @@ class TestCasa3DPipeline(unittest.TestCase):
             self.assertEqual(z.pipeline.feature_matcher, "hloc_aliked_lightglue")
             self.assertEqual(z.pipeline.trainer_backend, "gsplat")
             self.assertTrue(z.pipeline.enable_da3_depth)
+            self.assertTrue(z.pipeline.enable_normal_prior)
+            self.assertTrue(z.pipeline.enable_panoramax_stills)
+            self.assertTrue(z.pipeline.enable_pano360_reproject)
             self.assertTrue(z.pipeline.enable_sky_alpha_loss)
             self.assertTrue(z.pipeline.coarse_to_fine)
             self.assertTrue(z.pipeline.enable_kartaview_stills)
@@ -1036,6 +1051,143 @@ class TestCasa3DPipeline(unittest.TestCase):
             run_export_tiles(twin, work, viewer_dir=Path(tmp) / "viewer", dry_run=True)
             exp_sh = (work / "06_export" / "convert_and_package.sh").read_text(encoding="utf-8")
             self.assertEqual(exp_sh.count("3dgsconverter --force"), 2)
+
+    def test_v120_pano360_reprojection_panoramax_flickr_and_dsine_normals(self) -> None:
+        twin = load_zone_config("twin_center_massira")
+
+        # 1. Verify all 5 stills + 360° provider URL builders
+        mly_pano = build_mapillary_v4_pano_query_url(twin)
+        self.assertIn("graph.mapillary.com/images", mly_pano)
+        self.assertIn("is_pano=true", mly_pano)
+
+        kv_pano = build_kartaview_v2_pano_query_url(twin)
+        self.assertIn("api.kartaview.org/2.0/photo/", kv_pano)
+        self.assertIn("projection=SPHERE", kv_pano)
+
+        px_url = build_panoramax_stac_query_url(twin)
+        self.assertIn("api.panoramax.xyz/api/search", px_url)
+        self.assertIn("bbox=", px_url)
+
+        fk_url = build_flickr_cc_query_url(twin)
+        self.assertIn("api.flickr.com/services/rest/", fk_url)
+        self.assertIn("flickr.photos.search", fk_url)
+        self.assertIn("license=", fk_url)
+
+        # 2. Numerical geometry verification of 360° equirectangular -> 8 distortion-free 90 deg pinhole views
+        self.assertEqual(len(PANO360_VIEW_SPECS), 8)
+        with tempfile.TemporaryDirectory() as tmp:
+            eq_w, eq_h = 360, 180
+            eq_im = Image.new("RGB", (eq_w, eq_h), (120, 120, 120))
+            px = eq_im.load()
+            for y in range(eq_h):
+                lat_deg = 90.0 - (y + 0.5) * 180.0 / eq_h
+                for x in range(eq_w):
+                    lon_deg = (x + 0.5) * 360.0 / eq_w - 180.0
+                    if lat_deg > 18.0:
+                        # Upper elevation band (+32 deg facade tilt views) -> GREEN
+                        px[x, y] = (20, 220, 40)
+                    elif abs(lon_deg) < 25.0:
+                        # Forward center (yaw = 0 deg) -> RED
+                        px[x, y] = (235, 25, 25)
+                    elif abs(lon_deg) > 155.0:
+                        # Rear seam (yaw = 180 deg) -> BLUE
+                        px[x, y] = (25, 45, 235)
+            eq_path = Path(tmp) / "synthetic_360.png"
+            eq_im.save(eq_path)
+
+            out_dir = Path(tmp) / "pinhole_crops"
+            crops = reproject_equirect_to_pinhole_views(eq_path, out_dir, "casa360", out_size=64)
+            self.assertEqual(len(crops), 8)
+            by_name = {p.name: p for p in crops}
+            for tag, _, _, _ in PANO360_VIEW_SPECS:
+                self.assertIn(f"casa360_{tag}.jpg", by_name)
+
+            with Image.open(by_name["casa360_h000.jpg"]) as im_fwd:
+                self.assertEqual(im_fwd.size, (64, 64))
+                r, g, b = im_fwd.getpixel((32, 32))
+                self.assertGreater(r, 180)
+                self.assertLess(b, 80)
+
+            with Image.open(by_name["casa360_h180.jpg"]) as im_rear:
+                self.assertEqual(im_rear.size, (64, 64))
+                r, g, b = im_rear.getpixel((32, 32))
+                self.assertGreater(b, 180)
+                self.assertLess(r, 80)
+
+            for up_name in ("casa360_up090.jpg", "casa360_up270.jpg"):
+                with Image.open(by_name[up_name]) as im_up:
+                    self.assertEqual(im_up.size, (64, 64))
+                    r, g, b = im_up.getpixel((32, 32))
+                    self.assertGreater(g, 170)
+                    self.assertLess(r, 80)
+                    self.assertLess(b, 80)
+
+            # 3. Verify Stage 1, 3, 4 wiring + --quality max overrides
+            _apply_quality_override(twin, "max")
+            self.assertGreaterEqual(twin.pipeline.target_max_frames, 4000)
+            self.assertGreaterEqual(twin.pipeline.pano360_max_panos, 60)
+            self.assertGreaterEqual(twin.pipeline.normal_loss_lambda, 0.05)
+
+            work = Path(tmp) / "v120_run"
+            ing = run_video_ingest(twin, work, dry_run=True)
+            self.assertTrue(ing["enable_pano360_reproject"])
+            self.assertEqual(ing["pano360_views_per_sphere"], 8)
+            self.assertIn("api.panoramax.xyz", ing["panoramax_stac_url"])
+            self.assertIn("api.flickr.com", ing["flickr_cc_url"])
+            harvest_sh = (work / "01_ingest" / "harvest_4k.sh").read_text(encoding="utf-8")
+            for flag in (
+                "--mapillary-pano-url",
+                "--kartaview-pano-url",
+                "--panoramax-url",
+                "--flickr-url",
+                "--enable-pano360",
+                "--pano360-size 1280",
+                "--pano360-max-panos 60",
+            ):
+                self.assertIn(flag, harvest_sh)
+            py_compile.compile(str(work / "01_ingest" / "harvest_stills.py"), doraise=True)
+
+            # Stage 3: exact SIMPLE_PINHOLE + default_focal_length_factor=0.5 in both hloc bridge and native fallback
+            run_pose_align(twin, work, dry_run=True)
+            bridge_src = (work / "03_poses" / "run_hloc_bridge.py").read_text(encoding="utf-8")
+            self.assertIn('"SIMPLE_PINHOLE"', bridge_src)
+            self.assertIn("default_focal_length_factor = 0.5", bridge_src)
+            sfm_sh = (work / "03_poses" / "run_sfm_glomap.sh").read_text(encoding="utf-8")
+            self.assertIn("cam_stills_pano360_*", sfm_sh)
+            self.assertIn("--ImageReader.default_focal_length_factor 0.5", sfm_sh)
+
+            # Stage 4: DSINE calibrated normals precompute + edge-guarded depth-to-normal loss
+            t_rep = run_train_3dgut(twin, work, dry_run=True)
+            self.assertTrue(t_rep["features"]["dsine_surface_normal_supervision"])
+            norm_py = work / "04_splats" / "precompute_normals.py"
+            self.assertTrue(norm_py.is_file())
+            py_compile.compile(str(norm_py), doraise=True)
+            norm_src = norm_py.read_text(encoding="utf-8")
+            self.assertIn('torch.hub.load("hugoycj/DSINE-hub", "DSINE"', norm_src)
+            self.assertIn("predictor.infer_tensor(img_t, intrins=K_t.clone())", norm_src)
+            self.assertNotIn("predictor.infer_pil(", norm_src)
+            self.assertIn("astype(np.int8)", norm_src)
+            self.assertIn("np.cross(dx, dy)", norm_src)
+
+            patch_src = (work / "04_splats" / "patch_gsplat_casa3d.py").read_text(encoding="utf-8")
+            self.assertIn("def _casa3d_depth_to_normals(", patch_src)
+            self.assertIn("torch.linalg.cross(dx, dy, dim=-1)", patch_src)
+            self.assertIn("0.08 * d_c", patch_src)
+            self.assertIn("normal_loss_lambda", patch_src)
+            self.assertIn("pano360_rgb_weight", patch_src)
+
+            train_sh = (work / "04_splats" / "train_3dgut.sh").read_text(encoding="utf-8")
+            self.assertIn("precompute_normals.py", train_sh)
+            self.assertIn("--normal_dir", train_sh)
+            self.assertIn("--normal_loss_lambda 0.0500", train_sh)
+            self.assertIn("--normal_start_step 3000", train_sh)
+
+            weights = json.loads((work / "04_splats" / "camera_group_weights.json").read_text(encoding="utf-8"))
+            self.assertAlmostEqual(weights["pano360_rgb_loss_weight"], 1.15, places=2)
+
+            # Deploy parity: geffnet installed for hugoycj/DSINE-hub
+            for rel in ("deploy/Dockerfile", "deploy/cloud_bootstrap.sh"):
+                self.assertIn("geffnet", (REPO_ROOT / rel).read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

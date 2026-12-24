@@ -62,11 +62,12 @@ RUN git clone --depth 1 https://github.com/nerfstudio-project/gsplat.git /opt/gs
 #    - hatchling + hatch-vcs (required by Depth-Anything-3 pyproject.toml under --no-build-isolation)
 #    - moviepy==1.0.3 + evo (imported at module top-level by depth_anything_3.api -> utils.export/pose_align)
 #    - hydra-core + iopath (required by facebookresearch/sam2)
+#    - geffnet (required by hugoycj/DSINE-hub calibrated surface normal estimation)
 #    - yt-dlp[default] (bundles yt-dlp-ejs JS challenge solver for 2026 YouTube + Node 22)
 RUN pip3 install --break-system-packages \
     "yt-dlp[default]" opencv-python-headless pillow numpy scipy requests plyfile \
     "pycolmap>=4.2.0,<5" "hatchling>=1.25" "hatch-vcs>=0.4" \
-    "hydra-core>=1.3.2" "iopath>=0.1.10" "moviepy==1.0.3" evo \
+    "hydra-core>=1.3.2" "iopath>=0.1.10" "moviepy==1.0.3" evo geffnet \
     "transformers>=4.46.0" accelerate timm huggingface_hub \
     kornia einops omegaconf safetensors h5py addict trimesh gdown plotly splatreg \
     git+https://github.com/francescofugazzi/3dgsconverter.git && \

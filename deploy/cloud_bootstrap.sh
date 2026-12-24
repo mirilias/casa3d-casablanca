@@ -93,11 +93,11 @@ pip3 install $PIP_FLAGS --no-build-isolation \
 
 # 5. Vision / Masking / Depth / SfM / Export Python stack (3dgsconverter installed from GitHub — not on PyPI!)
 #    Includes pycolmap>=4.2.0 (COLMAP 4.2.1 rigs/frames schema & hloc@main), hatchling/hatch-vcs + moviepy/evo (DA3),
-#    hydra-core/iopath (SAM2), and yt-dlp[default] (2026 YouTube EJS solver with Node 22).
+#    geffnet (DSINE surface normals), hydra-core/iopath (SAM2), and yt-dlp[default] (2026 YouTube EJS solver with Node 22).
 pip3 install $PIP_FLAGS \
   "yt-dlp[default]" opencv-python-headless pillow numpy scipy requests plyfile \
   "pycolmap>=4.2.0,<5" "hatchling>=1.25" "hatch-vcs>=0.4" \
-  "hydra-core>=1.3.2" "iopath>=0.1.10" "moviepy==1.0.3" evo \
+  "hydra-core>=1.3.2" "iopath>=0.1.10" "moviepy==1.0.3" evo geffnet \
   "transformers>=4.46.0" accelerate timm huggingface_hub \
   kornia einops omegaconf safetensors h5py addict trimesh gdown plotly splatreg \
   git+https://github.com/francescofugazzi/3dgsconverter.git

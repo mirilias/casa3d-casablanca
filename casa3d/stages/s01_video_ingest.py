@@ -34,6 +34,21 @@ class FrameScore:
     shot_index: int = 0
 
 
+# 8 distortion-free 90 deg FOV rectilinear pinhole views unfolded from every 360 deg street panorama:
+# - 6 horizontal eye-level views (60 deg step -> 30 deg adjacent overlap across full 360 deg + back-facing facades)
+# - 2 upward-tilted (+32 deg) lateral architectural views closing the mid-elevation gap (floors 3..10)
+PANO360_VIEW_SPECS: tuple[tuple[str, float, float, float], ...] = (
+    ("h000", 0.0, 0.0, 90.0),
+    ("h060", 60.0, 0.0, 90.0),
+    ("h120", 120.0, 0.0, 90.0),
+    ("h180", 180.0, 0.0, 90.0),
+    ("h240", 240.0, 0.0, 90.0),
+    ("h300", 300.0, 0.0, 90.0),
+    ("up090", 90.0, 32.0, 90.0),
+    ("up270", 270.0, 32.0, 90.0),
+)
+
+
 def build_mapillary_v4_query_url(zone: ZoneConfig) -> str:
     """Build Mapillary Graph API v4 bbox query URL with is_pano=false, min_megapixels, altitude, and sequence."""
     b = zone.bbox_wgs84
@@ -47,6 +62,23 @@ def build_mapillary_v4_query_url(zone: ZoneConfig) -> str:
                 "camera_type,make,model,quality_score,thumb_2048_url,thumb_original_url"
             ),
             "limit": "2000",
+        }
+    )
+    return f"https://graph.mapillary.com/images?{params}"
+
+
+def build_mapillary_v4_pano_query_url(zone: ZoneConfig) -> str:
+    """Build Mapillary Graph API v4 bbox query URL for 360 deg equirectangular street panoramas."""
+    b = zone.bbox_wgs84
+    params = urllib.parse.urlencode(
+        {
+            "bbox": f"{b.west},{b.south},{b.east},{b.north}",
+            "is_pano": "true",
+            "fields": (
+                "id,captured_at,compass_angle,geometry,altitude,sequence,"
+                "camera_type,thumb_2048_url,thumb_original_url"
+            ),
+            "limit": "500",
         }
     )
     return f"https://graph.mapillary.com/images?{params}"
@@ -92,19 +124,185 @@ def build_kartaview_v2_query_url(zone: ZoneConfig, radius_m: int = 500) -> str:
     return f"https://api.kartaview.org/2.0/photo/?{params}"
 
 
-STILLS_HARVESTER_SCRIPT = '''#!/usr/bin/env python3
-"""Harvest high-resolution zero-video-compression stills from Mapillary API v4 & Wikimedia Commons.
+def build_kartaview_v2_pano_query_url(zone: ZoneConfig, radius_m: int = 500) -> str:
+    """Build keyless KartaView API v2.0 query URL for 360 deg (SPHERE) street-level panoramas."""
+    b = zone.bbox_wgs84
+    params = urllib.parse.urlencode(
+        {
+            "lat": f"{zone.origin_wgs84.lat:.6f}",
+            "lng": f"{zone.origin_wgs84.lon:.6f}",
+            "zoomLevel": "16",
+            "radius": str(min(500, max(50, radius_m))),
+            "nwLat": f"{b.north:.6f}",
+            "nwLng": f"{b.west:.6f}",
+            "seLat": f"{b.south:.6f}",
+            "seLng": f"{b.east:.6f}",
+            "projection": "SPHERE",
+            "join": "sequence",
+            "orderBy": "id",
+            "orderDirection": "desc",
+        }
+    )
+    return f"https://api.kartaview.org/2.0/photo/?{params}"
 
-Injects razor-sharp perspective architectural photos (clamped to max-width, EXIF-transposed)
-plus WGS84 & Casablanca local ENU GPS priors alongside 4K YouTube frames.
-Set MAPILLARY_TOKEN in your environment to enable Mapillary API v4 downloads (free at mapillary.com/developer).
+
+def build_panoramax_stac_query_url(zone: ZoneConfig, limit: int = 200) -> str:
+    """Build keyless Panoramax global STAC federation search URL (flat + 360 deg street imagery)."""
+    b = zone.bbox_wgs84
+    params = urllib.parse.urlencode(
+        {
+            "bbox": f"{b.west:.6f},{b.south:.6f},{b.east:.6f},{b.north:.6f}",
+            "limit": str(max(1, min(500, int(limit)))),
+        }
+    )
+    return f"https://api.panoramax.xyz/api/search?{params}"
+
+
+def build_flickr_cc_query_url(zone: ZoneConfig, per_page: int = 100) -> str:
+    """Build Flickr Creative Commons geotagged architectural DSLR search URL (api_key injected at runtime)."""
+    b = zone.bbox_wgs84
+    params = urllib.parse.urlencode(
+        {
+            "method": "flickr.photos.search",
+            "bbox": f"{b.west:.6f},{b.south:.6f},{b.east:.6f},{b.north:.6f}",
+            "license": "1,2,3,4,5,6,9,10",
+            "media": "photos",
+            "content_type": "1",
+            "sort": "interestingness-desc",
+            "extras": "geo,url_o,url_l,o_dims",
+            "per_page": str(max(1, min(250, int(per_page)))),
+            "format": "json",
+            "nojsoncallback": "1",
+        }
+    )
+    return f"https://api.flickr.com/services/rest/?{params}"
+
+
+def reproject_equirect_to_pinhole_views(
+    equirect_path: Path,
+    out_dir: Path,
+    stem_prefix: str,
+    *,
+    out_size: int = 1280,
+    views: tuple[tuple[str, float, float, float], ...] = PANO360_VIEW_SPECS,
+) -> list[Path]:
+    """Unfold a 360 deg equirectangular panorama into distortion-free rectilinear pinhole crops.
+
+    Uses exact spherical-to-pinhole projection with analytical focal length ``f = out_size / (2 * tan(fov/2))``
+    (for 90 deg square views, ``f = 0.5 * out_size``, matching COLMAP ``SIMPLE_PINHOLE`` with zero distortion).
+    Uses fast OpenCV+NumPy ``cv2.remap`` on GPU VMs and falls back cleanly to pure-Python/PIL bilinear sampling.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_paths: list[Path] = []
+    size = max(64, int(out_size))
+
+    try:
+        import cv2  # type: ignore
+        import numpy as np  # type: ignore
+
+        eq_bgr = cv2.imread(str(equirect_path), cv2.IMREAD_COLOR)
+        if eq_bgr is None:
+            raise ValueError(f"Unreadable equirectangular image: {equirect_path}")
+        eq_h, eq_w = eq_bgr.shape[:2]
+        u_grid, v_grid = np.meshgrid(
+            np.arange(size, dtype=np.float32) + 0.5 - size * 0.5,
+            np.arange(size, dtype=np.float32) + 0.5 - size * 0.5,
+        )
+        for tag, yaw_deg, pitch_deg, fov_deg in views:
+            dst = out_dir / f"{stem_prefix}_{tag}.jpg"
+            if dst.is_file():
+                out_paths.append(dst)
+                continue
+            f = (size * 0.5) / math.tan(math.radians(fov_deg) * 0.5)
+            xc = u_grid / f
+            yc = v_grid / f
+            zc = np.ones_like(xc)
+            inv_n = 1.0 / np.sqrt(xc * xc + yc * yc + zc * zc)
+            x0, y0, z0 = xc * inv_n, -yc * inv_n, zc * inv_n
+
+            cp, sp = math.cos(math.radians(pitch_deg)), math.sin(math.radians(pitch_deg))
+            x1 = x0
+            y1 = y0 * cp + z0 * sp
+            z1 = -y0 * sp + z0 * cp
+
+            cy, sy = math.cos(math.radians(yaw_deg)), math.sin(math.radians(yaw_deg))
+            xw = x1 * cy + z1 * sy
+            yw = y1
+            zw = -x1 * sy + z1 * cy
+
+            lon = np.arctan2(xw, zw)
+            lat = np.arcsin(np.clip(yw, -1.0, 1.0))
+            eq_pad = np.concatenate([eq_bgr[:, -2:], eq_bgr, eq_bgr[:, :2]], axis=1)
+            map_x = (((lon / (2.0 * math.pi) + 0.5) * eq_w - 0.5).astype(np.float32) % float(eq_w)) + 2.0
+            map_y = np.clip((0.5 - lat / math.pi) * eq_h - 0.5, 0.0, float(eq_h - 1)).astype(np.float32)
+
+            crop = cv2.remap(eq_pad, map_x, map_y, interpolation=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+            cv2.imwrite(str(dst), crop, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+            out_paths.append(dst)
+        return out_paths
+    except ImportError:
+        pass
+
+    # Pure-Python/PIL exact fallback for minimal CPU environments without NumPy/OpenCV
+    with Image.open(equirect_path) as im_raw:
+        im_eq = im_raw.convert("RGB")
+        eq_w, eq_h = im_eq.size
+        src_px = im_eq.load()
+        for tag, yaw_deg, pitch_deg, fov_deg in views:
+            dst = out_dir / f"{stem_prefix}_{tag}.jpg"
+            if dst.is_file():
+                out_paths.append(dst)
+                continue
+            f = (size * 0.5) / math.tan(math.radians(fov_deg) * 0.5)
+            cp, sp = math.cos(math.radians(pitch_deg)), math.sin(math.radians(pitch_deg))
+            cy, sy = math.cos(math.radians(yaw_deg)), math.sin(math.radians(yaw_deg))
+            out_im = Image.new("RGB", (size, size))
+            out_px = out_im.load()
+            half = size * 0.5
+            for v in range(size):
+                yc = (v + 0.5 - half) / f
+                for u in range(size):
+                    xc = (u + 0.5 - half) / f
+                    inv_n = 1.0 / math.sqrt(xc * xc + yc * yc + 1.0)
+                    x0, y0, z0 = xc * inv_n, -yc * inv_n, inv_n
+                    y1 = y0 * cp + z0 * sp
+                    z1 = -y0 * sp + z0 * cp
+                    xw = x0 * cy + z1 * sy
+                    zw = -x0 * sy + z1 * cy
+                    lon = math.atan2(xw, zw)
+                    lat = math.asin(max(-1.0, min(1.0, y1)))
+                    fx = ((lon / (2.0 * math.pi) + 0.5) * eq_w - 0.5) % eq_w
+                    fy = max(0.0, min(eq_h - 1.0, (0.5 - lat / math.pi) * eq_h - 0.5))
+                    x_i = int(math.floor(fx)) % eq_w
+                    y_i = min(eq_h - 1, int(math.floor(fy)))
+                    out_px[u, v] = src_px[x_i, y_i]
+            out_im.save(dst, format="JPEG", quality=95, subsampling=0)
+            out_paths.append(dst)
+    return out_paths
+
+
+STILLS_HARVESTER_SCRIPT = '''#!/usr/bin/env python3
+"""Harvest high-resolution zero-video-compression stills & 360 deg street panoramas (unfolded to 8 pinhole crops).
+
+Providers supported:
+  1. Mapillary API v4 (optional free MAPILLARY_TOKEN): perspective stills + 360 deg equirectangular panoramas.
+  2. Panoramax Global STAC Federation (keyless api.panoramax.xyz): flat stills + 360 deg panoramas.
+  3. KartaView API v2.0 (keyless): perspective (PLANE) + 360 deg (SPHERE) panoramas.
+  4. Wikimedia Commons GeoSearch (keyless): high-res DSLR architectural stills.
+  5. Flickr Creative Commons (optional free FLICKR_API_KEY): high-res geotagged CC architectural DSLR stills.
+
+Every 360 deg panorama is unfolded via exact spherical-to-pinhole projection into 8 distortion-free 90 deg
+rectilinear crops (6 horizontal @ 60 deg step + 2 upward-tilted +32 deg for upper skyscraper facades)
+and written into cam_stills_pano360_<provider>_<seq>/ with exact ENU GPS priors.
 """
 import argparse
 import json
 import math
 import os
 import re
+import tempfile
 import time
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -115,9 +313,20 @@ WGS84_F = 1.0 / 298.257223563
 WGS84_E2 = WGS84_F * (2.0 - WGS84_F)
 
 WIKIMEDIA_UA = (
-    "Casa3D-Pipeline/1.1 "
+    "Casa3D-Pipeline/1.2 "
     "(https://github.com/mirilias/casa3d-casablanca; contact: research@casa3d.local) "
     "Python-urllib/3"
+)
+
+PANO360_VIEWS = (
+    ("h000", 0.0, 0.0, 90.0),
+    ("h060", 60.0, 0.0, 90.0),
+    ("h120", 120.0, 0.0, 90.0),
+    ("h180", 180.0, 0.0, 90.0),
+    ("h240", 240.0, 0.0, 90.0),
+    ("h300", 300.0, 0.0, 90.0),
+    ("up090", 90.0, 32.0, 90.0),
+    ("up270", 270.0, 32.0, 90.0),
 )
 
 
@@ -191,6 +400,73 @@ def download_and_clamp(url: str, dst: Path, max_width: int) -> bool:
     return True
 
 
+def unfold_equirect_url(
+    img_url: str,
+    out_dir: Path,
+    stem_prefix: str,
+    out_size: int = 1280,
+) -> list[str]:
+    """Download a 360 deg equirectangular panorama and project it into 8 distortion-free 90 deg pinhole JPEGs."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    expected = [f"{stem_prefix}_{tag}.jpg" for tag, _, _, _ in PANO360_VIEWS]
+    if all((out_dir / name).is_file() for name in expected):
+        return expected
+
+    req = urllib.request.Request(img_url, headers={"User-Agent": WIKIMEDIA_UA})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        raw = resp.read()
+
+    with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tf:
+        tf.write(raw)
+        tmp_path = Path(tf.name)
+
+    produced: list[str] = []
+    try:
+        import cv2  # type: ignore
+        import numpy as np  # type: ignore
+
+        eq_bgr = cv2.imread(str(tmp_path), cv2.IMREAD_COLOR)
+        if eq_bgr is None:
+            return []
+        eq_h, eq_w = eq_bgr.shape[:2]
+        if eq_w < 1024 or eq_h < 512:
+            return []
+        size = max(256, int(out_size))
+        u_grid, v_grid = np.meshgrid(
+            np.arange(size, dtype=np.float32) + 0.5 - size * 0.5,
+            np.arange(size, dtype=np.float32) + 0.5 - size * 0.5,
+        )
+        for tag, yaw_deg, pitch_deg, fov_deg in PANO360_VIEWS:
+            fname = f"{stem_prefix}_{tag}.jpg"
+            dst = out_dir / fname
+            if not dst.is_file():
+                f = (size * 0.5) / math.tan(math.radians(fov_deg) * 0.5)
+                xc = u_grid / f
+                yc = v_grid / f
+                zc = np.ones_like(xc)
+                inv_n = 1.0 / np.sqrt(xc * xc + yc * yc + zc * zc)
+                x0, y0, z0 = xc * inv_n, -yc * inv_n, zc * inv_n
+                cp, sp = math.cos(math.radians(pitch_deg)), math.sin(math.radians(pitch_deg))
+                y1 = y0 * cp + z0 * sp
+                z1 = -y0 * sp + z0 * cp
+                cy, sy = math.cos(math.radians(yaw_deg)), math.sin(math.radians(yaw_deg))
+                xw = x0 * cy + z1 * sy
+                zw = -x0 * sy + z1 * cy
+                lon = np.arctan2(xw, zw)
+                lat = np.arcsin(np.clip(y1, -1.0, 1.0))
+                eq_pad = np.concatenate([eq_bgr[:, -2:], eq_bgr, eq_bgr[:, :2]], axis=1)
+                map_x = (((lon / (2.0 * math.pi) + 0.5) * eq_w - 0.5).astype(np.float32) % float(eq_w)) + 2.0
+                map_y = np.clip((0.5 - lat / math.pi) * eq_h - 0.5, 0.0, float(eq_h - 1)).astype(np.float32)
+                crop = cv2.remap(eq_pad, map_x, map_y, interpolation=cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+                cv2.imwrite(str(dst), crop, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+            produced.append(fname)
+    except Exception:
+        return []
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    return produced
+
+
 def _safe_slug(val: str, limit: int = 12) -> str:
     cleaned = re.sub(r"[^a-zA-Z0-9_-]", "", str(val))
     return (cleaned or "misc")[:limit]
@@ -199,9 +475,16 @@ def _safe_slug(val: str, limit: int = 12) -> str:
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--frames-raw", required=True)
-    p.add_argument("--mapillary-url", required=True)
-    p.add_argument("--wikimedia-url", required=True)
+    p.add_argument("--mapillary-url", default="")
+    p.add_argument("--mapillary-pano-url", default="")
+    p.add_argument("--wikimedia-url", default="")
     p.add_argument("--kartaview-url", default="")
+    p.add_argument("--kartaview-pano-url", default="")
+    p.add_argument("--panoramax-url", default="")
+    p.add_argument("--flickr-url", default="")
+    p.add_argument("--enable-pano360", action="store_true")
+    p.add_argument("--pano360-size", type=int, default=1280)
+    p.add_argument("--pano360-max-panos", type=int, default=40)
     p.add_argument("--gps-out", required=True)
     p.add_argument("--gps-enu-out", default="")
     p.add_argument("--origin-lat", type=float, default=33.58658)
@@ -220,78 +503,159 @@ def main() -> None:
         e, n, u = wgs84_to_enu(lat, lon, alt, args.origin_lat, args.origin_lon, args.origin_alt)
         gps_enu_lines.append(f"{rel_path} {e:.4f} {n:.4f} {u:.4f}")
 
-    # 1. Mapillary API v4 (requires free MAPILLARY_TOKEN; perspective-only, grouped by sequence)
+    # 1. Mapillary API v4 (free MAPILLARY_TOKEN: perspective stills + 360 deg unfolded pinhole rings)
     token = os.environ.get("MAPILLARY_TOKEN", "").strip()
     if token:
+        mly_headers = {"Authorization": f"OAuth {token}", "User-Agent": WIKIMEDIA_UA}
+        if args.mapillary_url:
+            try:
+                data = fetch_json(args.mapillary_url, headers=mly_headers)
+                saved_mly = 0
+                for item in data.get("data", [])[: args.max_stills]:
+                    cam_type = str(item.get("camera_type") or "").lower()
+                    if cam_type in {"spherical", "equirectangular"} or item.get("is_pano") is True:
+                        continue
+                    img_url = item.get("thumb_original_url") or item.get("thumb_2048_url")
+                    if not img_url:
+                        continue
+                    seq_raw = item.get("sequence") or item.get("sequence_id") or "default"
+                    folder_name = f"cam_stills_mapillary_{_safe_slug(seq_raw)}"
+                    mly_dir = raw_root / folder_name
+                    mly_dir.mkdir(parents=True, exist_ok=True)
+                    fname = f"mly_{item['id']}.jpg"
+                    if not download_and_clamp(img_url, mly_dir / fname, args.max_width):
+                        continue
+                    saved_mly += 1
+                    coords = (item.get("geometry") or {}).get("coordinates")
+                    if coords and len(coords) >= 2:
+                        raw_alt = item.get("altitude")
+                        alt = float(raw_alt) if raw_alt is not None else args.origin_alt
+                        record_gps(f"{folder_name}/{fname}", float(coords[1]), float(coords[0]), alt)
+                print(f"[Mapillary] Downloaded {saved_mly} HD perspective street stills.")
+            except Exception as exc:
+                print(f"[Mapillary] Perspective skipped ({exc})")
+
+        if args.enable_pano360 and args.mapillary_pano_url:
+            try:
+                pdata = fetch_json(args.mapillary_pano_url, headers=mly_headers)
+                pano_items = pdata.get("data", [])
+                stride = max(1, len(pano_items) // max(1, args.pano360_max_panos))
+                unfolded_mly = 0
+                for item in pano_items[::stride][: args.pano360_max_panos]:
+                    img_url = item.get("thumb_original_url") or item.get("thumb_2048_url")
+                    if not img_url:
+                        continue
+                    seq_raw = item.get("sequence") or item.get("sequence_id") or "default"
+                    folder_name = f"cam_stills_pano360_mapillary_{_safe_slug(seq_raw)}"
+                    produced = unfold_equirect_url(
+                        img_url, raw_root / folder_name, f"mly360_{item['id']}", out_size=args.pano360_size
+                    )
+                    if not produced:
+                        continue
+                    unfolded_mly += len(produced)
+                    coords = (item.get("geometry") or {}).get("coordinates")
+                    if coords and len(coords) >= 2:
+                        raw_alt = item.get("altitude")
+                        alt = float(raw_alt) if raw_alt is not None else args.origin_alt
+                        for fname in produced:
+                            record_gps(f"{folder_name}/{fname}", float(coords[1]), float(coords[0]), alt)
+                print(f"[Mapillary 360°] Unfolded {unfolded_mly} distortion-free 90 deg pinhole views.")
+            except Exception as exc:
+                print(f"[Mapillary 360°] Skipped ({exc})")
+    else:
+        print("[Mapillary] Set free MAPILLARY_TOKEN to pull HD perspective + 360° street views.")
+
+    # 2. Panoramax Global STAC Federation (100% keyless: flat stills + 360 deg unfolded pinhole rings)
+    if args.panoramax_url:
         try:
-            data = fetch_json(
-                args.mapillary_url,
-                headers={"Authorization": f"OAuth {token}", "User-Agent": WIKIMEDIA_UA},
-            )
-            saved_mly = 0
-            for item in data.get("data", [])[: args.max_stills]:
-                cam_type = str(item.get("camera_type") or "").lower()
-                if cam_type in {"spherical", "equirectangular"} or item.get("is_pano") is True:
+            px = fetch_json(args.panoramax_url)
+            feats = px.get("features") or []
+            saved_px_flat = 0
+            saved_px_360 = 0
+            panos_done = 0
+            for idx, feat in enumerate(feats[: args.max_stills]):
+                if not isinstance(feat, dict):
                     continue
-                img_url = item.get("thumb_original_url") or item.get("thumb_2048_url")
+                assets = feat.get("assets") or {}
+                asset_obj = assets.get("hd") or assets.get("sd") or {}
+                img_url = asset_obj.get("href") or ""
                 if not img_url:
                     continue
-                seq_raw = item.get("sequence") or item.get("sequence_id") or "default"
-                folder_name = f"cam_stills_mapillary_{_safe_slug(seq_raw)}"
-                mly_dir = raw_root / folder_name
-                mly_dir.mkdir(parents=True, exist_ok=True)
-                fname = f"mly_{item['id']}.jpg"
-                if not download_and_clamp(img_url, mly_dir / fname, args.max_width):
-                    continue
-                saved_mly += 1
-                coords = (item.get("geometry") or {}).get("coordinates")
-                if coords and len(coords) >= 2:
-                    raw_alt = item.get("altitude")
-                    alt = float(raw_alt) if raw_alt is not None else args.origin_alt
-                    record_gps(f"{folder_name}/{fname}", float(coords[1]), float(coords[0]), alt)
-            print(f"[Mapillary] Downloaded {saved_mly} HD perspective street stills (grouped by sequence).")
-        except Exception as exc:
-            print(f"[Mapillary] Skipped ({exc})")
-    else:
-        print("[Mapillary] Set MAPILLARY_TOKEN to also pull HD geotagged street stills (optional).")
+                props = feat.get("properties") or {}
+                io_info = props.get("pers:interior_orientation") or {}
+                try:
+                    fov_val = float(io_info.get("field_of_view") or 0.0)
+                except (TypeError, ValueError):
+                    fov_val = 0.0
+                col_slug = _safe_slug(feat.get("collection") or "default")
+                pid = _safe_slug(feat.get("id") or str(idx), limit=20)
+                coords = (feat.get("geometry") or {}).get("coordinates")
 
-    # 2. Wikimedia Commons (free, keyless DSLR architectural stills, clamped to max_width)
-    wm_dir = raw_root / "cam_stills_wikimedia"
-    wm_dir.mkdir(parents=True, exist_ok=True)
-    try:
-        wm = fetch_json(args.wikimedia_url)
-        pages = (wm.get("query") or {}).get("pages") or {}
-        saved_wm = 0
-        for pid, page in pages.items():
-            title_lower = str(page.get("title") or "").lower()
-            if any(tok in title_lower for tok in ("night", "nuit", "interior", "interieur", "logo", "map", "plan")):
-                continue
-            info_list = page.get("imageinfo") or []
-            if not info_list:
-                continue
-            info = info_list[0]
-            if info.get("mime") not in {"image/jpeg", "image/png"}:
-                continue
-            if int(info.get("width", 0)) < 1600:
-                continue
-            ext = ".png" if info.get("mime") == "image/png" else ".jpg"
-            fname = f"wm_{pid}{ext}"
-            if download_and_clamp(info["url"], wm_dir / fname, args.max_width):
-                saved_wm += 1
-                coords = (page.get("coordinates") or [None])[0]
-                if coords:
-                    record_gps(
-                        f"cam_stills_wikimedia/{fname}",
-                        float(coords["lat"]),
-                        float(coords["lon"]),
-                        args.origin_alt,
+                if fov_val >= 180.0:
+                    if not args.enable_pano360 or panos_done >= args.pano360_max_panos:
+                        continue
+                    folder_name = f"cam_stills_pano360_panoramax_{col_slug}"
+                    produced = unfold_equirect_url(
+                        img_url, raw_root / folder_name, f"px360_{pid}", out_size=args.pano360_size
                     )
-            time.sleep(0.15)
-        print(f"[Wikimedia] Downloaded {saved_wm} high-res DSLR stills (>=1600px, clamped <={args.max_width}px).")
-    except Exception as exc:
-        print(f"[Wikimedia] Skipped ({exc})")
+                    if produced:
+                        panos_done += 1
+                        saved_px_360 += len(produced)
+                        if coords and len(coords) >= 2:
+                            for fname in produced:
+                                record_gps(f"{folder_name}/{fname}", float(coords[1]), float(coords[0]), args.origin_alt)
+                else:
+                    folder_name = f"cam_stills_panoramax_{col_slug}"
+                    px_dir = raw_root / folder_name
+                    px_dir.mkdir(parents=True, exist_ok=True)
+                    fname = f"px_{pid}.jpg"
+                    if download_and_clamp(img_url, px_dir / fname, args.max_width):
+                        saved_px_flat += 1
+                        if coords and len(coords) >= 2:
+                            record_gps(f"{folder_name}/{fname}", float(coords[1]), float(coords[0]), args.origin_alt)
+                time.sleep(0.08)
+            print(f"[Panoramax] Downloaded {saved_px_flat} flat stills + unfolded {saved_px_360} 360° pinhole views.")
+        except Exception as exc:
+            print(f"[Panoramax] Skipped ({exc})")
 
-    # 3. KartaView API v2.0 (free, keyless open street-level perspective stills, grouped by sequence)
+    # 3. Wikimedia Commons (free, keyless DSLR architectural stills, clamped to max_width)
+    if args.wikimedia_url:
+        wm_dir = raw_root / "cam_stills_wikimedia"
+        wm_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            wm = fetch_json(args.wikimedia_url)
+            pages = (wm.get("query") or {}).get("pages") or {}
+            saved_wm = 0
+            for pid, page in pages.items():
+                title_lower = str(page.get("title") or "").lower()
+                if any(tok in title_lower for tok in ("night", "nuit", "interior", "interieur", "logo", "map", "plan")):
+                    continue
+                info_list = page.get("imageinfo") or []
+                if not info_list:
+                    continue
+                info = info_list[0]
+                if info.get("mime") not in {"image/jpeg", "image/png"}:
+                    continue
+                if int(info.get("width", 0)) < 1600:
+                    continue
+                ext = ".png" if info.get("mime") == "image/png" else ".jpg"
+                fname = f"wm_{pid}{ext}"
+                if download_and_clamp(info["url"], wm_dir / fname, args.max_width):
+                    saved_wm += 1
+                    coords = (page.get("coordinates") or [None])[0]
+                    if coords:
+                        record_gps(
+                            f"cam_stills_wikimedia/{fname}",
+                            float(coords["lat"]),
+                            float(coords["lon"]),
+                            args.origin_alt,
+                        )
+                time.sleep(0.15)
+            print(f"[Wikimedia] Downloaded {saved_wm} high-res DSLR stills (>=1600px, clamped <={args.max_width}px).")
+        except Exception as exc:
+            print(f"[Wikimedia] Skipped ({exc})")
+
+    # 4. KartaView API v2.0 (free, keyless: perspective PLANE + 360 deg SPHERE unfolded pinhole rings)
     if args.kartaview_url:
         try:
             kv = fetch_json(args.kartaview_url)
@@ -329,16 +693,87 @@ def main() -> None:
                 lat_v = item.get("lat")
                 lng_v = item.get("lng")
                 if lat_v is not None and lng_v is not None:
-                    record_gps(
-                        f"{folder_name}/{fname}",
-                        float(lat_v),
-                        float(lng_v),
-                        args.origin_alt,
-                    )
+                    record_gps(f"{folder_name}/{fname}", float(lat_v), float(lng_v), args.origin_alt)
                 time.sleep(0.08)
             print(f"[KartaView] Downloaded {saved_kv} keyless perspective street stills.")
         except Exception as exc:
-            print(f"[KartaView] Skipped ({exc})")
+            print(f"[KartaView] Perspective skipped ({exc})")
+
+    if args.enable_pano360 and args.kartaview_pano_url:
+        try:
+            kvp = fetch_json(args.kartaview_pano_url)
+            items = (kvp.get("result") or {}).get("data") or []
+            if isinstance(items, dict):
+                items = [items]
+            stride = max(1, len(items) // max(1, args.pano360_max_panos))
+            saved_kv360 = 0
+            for idx, item in enumerate(items[::stride][: args.pano360_max_panos]):
+                if not isinstance(item, dict):
+                    continue
+                if str(item.get("autoImgProcessingResult") or "").upper() == "BLURRED":
+                    continue
+                img_url = item.get("fileurlProc") or item.get("fileurl") or ""
+                if not img_url:
+                    continue
+                if "[[sizeprefix]]" in img_url:
+                    img_url = img_url.replace("[[sizeprefix]]", "proc")
+                seq_obj = item.get("sequence") if isinstance(item.get("sequence"), dict) else {}
+                seq_raw = seq_obj.get("id") or item.get("sequenceId") or "default"
+                folder_name = f"cam_stills_pano360_kartaview_{_safe_slug(seq_raw)}"
+                pid = _safe_slug(item.get("id") or item.get("sequenceIndex") or str(idx), limit=20)
+                produced = unfold_equirect_url(
+                    img_url, raw_root / folder_name, f"kv360_{pid}", out_size=args.pano360_size
+                )
+                if not produced:
+                    continue
+                saved_kv360 += len(produced)
+                lat_v = item.get("lat")
+                lng_v = item.get("lng")
+                if lat_v is not None and lng_v is not None:
+                    for fname in produced:
+                        record_gps(f"{folder_name}/{fname}", float(lat_v), float(lng_v), args.origin_alt)
+                time.sleep(0.08)
+            print(f"[KartaView 360°] Unfolded {saved_kv360} distortion-free 90 deg pinhole views.")
+        except Exception as exc:
+            print(f"[KartaView 360°] Skipped ({exc})")
+
+    # 5. Flickr Creative Commons geotagged architectural DSLR stills (optional free FLICKR_API_KEY)
+    flickr_key = os.environ.get("FLICKR_API_KEY", "").strip()
+    if flickr_key and args.flickr_url:
+        try:
+            sep = "&" if "?" in args.flickr_url else "?"
+            fk_url = f"{args.flickr_url}{sep}api_key={urllib.parse.quote(flickr_key)}"
+            fk = fetch_json(fk_url)
+            photos = (fk.get("photos") or {}).get("photo") or []
+            fk_dir = raw_root / "cam_stills_flickr"
+            fk_dir.mkdir(parents=True, exist_ok=True)
+            saved_fk = 0
+            for item in photos[: min(100, args.max_stills)]:
+                title_lower = str(item.get("title") or "").lower()
+                if any(tok in title_lower for tok in ("night", "nuit", "sunset", "interior", "interieur", "food")):
+                    continue
+                img_url = item.get("url_o") or item.get("url_l") or ""
+                if not img_url:
+                    continue
+                try:
+                    w_px = int(item.get("width_o") or item.get("width_l") or 0)
+                except (TypeError, ValueError):
+                    w_px = 0
+                if w_px and w_px < 1400:
+                    continue
+                pid = _safe_slug(item.get("id") or str(saved_fk), limit=20)
+                fname = f"fk_{pid}.jpg"
+                if download_and_clamp(img_url, fk_dir / fname, args.max_width):
+                    saved_fk += 1
+                    lat_v, lon_v = item.get("latitude"), item.get("longitude")
+                    if lat_v and lon_v and (float(lat_v) != 0.0 or float(lon_v) != 0.0):
+                        record_gps(f"cam_stills_flickr/{fname}", float(lat_v), float(lon_v), args.origin_alt)
+                time.sleep(0.12)
+            print(f"[Flickr CC] Downloaded {saved_fk} high-res Creative Commons architectural DSLR stills.")
+        except Exception as exc:
+            print(f"[Flickr CC] Skipped ({exc})")
+    elif args.flickr_url:
+        print("[Flickr CC] Set optional FLICKR_API_KEY to also pull geotagged CC DSLR architectural stills.")
 
     if gps_wgs_lines:
         Path(args.gps_out).write_text("\\n".join(gps_wgs_lines) + "\\n", encoding="utf-8")
@@ -735,27 +1170,44 @@ def _build_harvest_script(
             ]
         )
 
+    p = zone.pipeline
     if (
-        zone.pipeline.enable_mapillary_stills
-        or zone.pipeline.enable_wikimedia_stills
-        or zone.pipeline.enable_kartaview_stills
+        p.enable_mapillary_stills
+        or p.enable_wikimedia_stills
+        or p.enable_kartaview_stills
+        or p.enable_panoramax_stills
+        or p.enable_flickr_stills
+        or p.enable_pano360_reproject
     ):
         stills_script = workdir / "01_ingest" / "harvest_stills.py"
         gps_out = workdir / "01_ingest" / "gps_priors.txt"
         gps_enu_out = workdir / "01_ingest" / "gps_priors_enu.txt"
-        kv_flag = (
-            f'--kartaview-url "{build_kartaview_v2_query_url(zone)}" '
-            if zone.pipeline.enable_kartaview_stills
-            else ""
-        )
+        harvester_flags: list[str] = []
+        if p.enable_mapillary_stills:
+            harvester_flags.append(f'--mapillary-url "{build_mapillary_v4_query_url(zone)}"')
+            if p.enable_pano360_reproject:
+                harvester_flags.append(f'--mapillary-pano-url "{build_mapillary_v4_pano_query_url(zone)}"')
+        if p.enable_wikimedia_stills:
+            harvester_flags.append(f'--wikimedia-url "{build_wikimedia_geosearch_url(zone)}"')
+        if p.enable_kartaview_stills:
+            harvester_flags.append(f'--kartaview-url "{build_kartaview_v2_query_url(zone)}"')
+            if p.enable_pano360_reproject:
+                harvester_flags.append(f'--kartaview-pano-url "{build_kartaview_v2_pano_query_url(zone)}"')
+        if p.enable_panoramax_stills:
+            harvester_flags.append(f'--panoramax-url "{build_panoramax_stac_query_url(zone)}"')
+        if p.enable_flickr_stills:
+            harvester_flags.append(f'--flickr-url "{build_flickr_cc_query_url(zone)}"')
+        if p.enable_pano360_reproject:
+            harvester_flags.append("--enable-pano360")
+            harvester_flags.append(f"--pano360-size {int(p.pano360_out_size_px)}")
+            harvester_flags.append(f"--pano360-max-panos {int(p.pano360_max_panos)}")
+        joined_flags = " ".join(harvester_flags)
         lines.extend(
             [
-                'echo ">>> [STILLS HD] Recuperation photos haute resolution Mapillary API v4 + Wikimedia Commons + KartaView v2"',
+                'echo ">>> [STILLS HD + 360°->PINHOLE] Recuperation photos haute resolution (Mapillary v4 + Panoramax STAC + KartaView v2 + Wikimedia + Flickr CC)"',
                 (
                     f'python3 "{stills_script}" --frames-raw "{frames_dir}" '
-                    f'--mapillary-url "{build_mapillary_v4_query_url(zone)}" '
-                    f'--wikimedia-url "{build_wikimedia_geosearch_url(zone)}" '
-                    f"{kv_flag}"
+                    f"{joined_flags} "
                     f'--gps-out "{gps_out}" '
                     f'--gps-enu-out "{gps_enu_out}" '
                     f"--origin-lat {zone.origin_wgs84.lat:.7f} "
@@ -785,7 +1237,7 @@ def run_video_ingest(
     dry_run: bool = True,
     cookies_file: Path | None = None,
 ) -> dict[str, Any]:
-    """Prepare or execute HDR-safe 4K video + HD stills harvesting and weighted frame quality curation."""
+    """Prepare or execute HDR-safe 4K video + HD stills/360° harvesting and weighted frame quality curation."""
     ingest_dir = workdir / "01_ingest"
     frames_raw = ingest_dir / "frames_raw"
     frames_clean = ingest_dir / "images"
@@ -856,9 +1308,16 @@ def run_video_ingest(
         "sources_configured": len(zone.youtube_sources),
         "harvest_script": str(script_path),
         "stills_harvester": str(stills_script),
+        "enable_pano360_reproject": bool(zone.pipeline.enable_pano360_reproject),
+        "pano360_out_size_px": int(zone.pipeline.pano360_out_size_px),
+        "pano360_views_per_sphere": len(PANO360_VIEW_SPECS),
         "mapillary_v4_url": build_mapillary_v4_query_url(zone),
+        "mapillary_v4_pano_url": build_mapillary_v4_pano_query_url(zone),
+        "panoramax_stac_url": build_panoramax_stac_query_url(zone),
         "wikimedia_geosearch_url": build_wikimedia_geosearch_url(zone),
         "kartaview_v2_url": build_kartaview_v2_query_url(zone),
+        "kartaview_v2_pano_url": build_kartaview_v2_pano_query_url(zone),
+        "flickr_cc_url": build_flickr_cc_query_url(zone),
         "gps_priors_enu": str(gps_enu_path),
         "frames_scanned": len(scores),
         "frames_kept": kept_count,
