@@ -85,7 +85,7 @@ def run_difix_refine(
     refine_dir = workdir / "05_difix_refine"
     refine_dir.mkdir(parents=True, exist_ok=True)
 
-    novel_views = generate_novel_refinement_cameras(zone, num_views=48)
+    novel_views = generate_novel_refinement_cameras(zone, num_views=zone.pipeline.difix_novel_views)
     traj_path = refine_dir / "novel_trajectories.json"
     traj_path.write_text(
         json.dumps({"zone_id": zone.zone_id, "views": novel_views}, indent=2, ensure_ascii=False),

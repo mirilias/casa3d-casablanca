@@ -1,8 +1,8 @@
 {
   "zone_id": "twin_center_massira",
-  "name": "Twin Center -> Boulevard Al Massira Al Khadra (Maarif Hero)",
+  "name": "Twin Center -> Boulevard Al Massira Al Khadra (Maarif ULTRA Edition)",
   "district": "Maarif / Frontiere Anfa, Casablanca",
-  "description": "Troncon pilote iconique de ~450m partant du carrefour Twin Center / Bd Mohammed Zerktouni et descendant le Boulevard Al Massira Al Khadra (avec amorce vers Bd d'Anfa). Maximum d'effet WoW et plus forte densite de walking tours 4K HDR sur YouTube.",
+  "description": "Edition ULTRA TOP-NOTCH (~450m) partant du carrefour Twin Center / Bd Mohammed Zerktouni et descendant tout le Boulevard Al Massira Al Khadra renove (avec amorce vers Bd d'Anfa). 18 sources video 4K diurnes verifiees (2024-2026) + harvester de photos HD Mapillary API v4 & Wikimedia Commons + profil 6.5M splats / 3DGUT / 3 passes Difix3D+.",
   "origin_wgs84": {
     "lat": 33.58658,
     "lon": -7.63221,
@@ -75,28 +75,100 @@
   ],
   "youtube_sources": [
     {
+      "id": "yt_twin_massira_oct2026",
+      "title": "CASABLANCA WALKING TOUR | TWIN CENTER & BOULEVARD MASSIRA AL KHADRA (Oct 2026)",
+      "url": "https://www.youtube.com/watch?v=m_31-da50o8",
+      "modality": "walking",
+      "camera_group": "cam_walk_twin_massira_oct26",
+      "resolution": "4K UHD",
+      "segments": ["00:00:15-00:12:00"],
+      "fps_extract": 2.5,
+      "weight": 1.25,
+      "notes": "SOURCE HERO #1 (Oct 2026) : dediee exactement au Twin Center et au Boulevard Al Massira Al Khadra."
+    },
+    {
+      "id": "yt_massira_renovated_may2026",
+      "title": "A Walking Tour of Al-Massira Al-Khadra Street After Renovations (Mai 2026)",
+      "url": "https://www.youtube.com/watch?v=xIQnC9yh9xI",
+      "modality": "walking",
+      "camera_group": "cam_walk_massira_renov_26",
+      "resolution": "4K UHD",
+      "segments": ["00:00:15-00:12:00"],
+      "fps_extract": 2.5,
+      "weight": 1.25,
+      "notes": "SOURCE HERO #2 (Mai 2026) : parcourt tout Massira Al Khadra renove jusqu'au rond-point des Sports."
+    },
+    {
       "id": "yt_maarif_walk_1001_a",
-      "title": "Casablanca, Morocco Walking Tour - Maarif - 4K 60FPS HDR",
+      "title": "Casablanca, Morocco Walking Tour - Maarif - 4K 60FPS HDR (Part A)",
       "url": "https://www.youtube.com/watch?v=pd9WmNb9Gos",
       "modality": "walking",
       "camera_group": "cam_osmo_walk_1",
       "resolution": "4K60 HDR",
-      "segments": ["00:01:00-00:08:00"],
+      "segments": ["00:01:00-00:09:00"],
       "fps_extract": 2.0,
-      "weight": 1.0,
-      "notes": "Marche fluide 4K60 HDR sur les trottoirs du Maarif / Twin Center -> Massira. Excellent pour la nettete des vitrines et facades basses."
+      "weight": 1.1,
+      "notes": "4K 60fps HDR tres stable sur les trottoirs Twin Center -> Massira. Pique exceptionnel sur les vitrines."
     },
     {
       "id": "yt_maarif_walk_1001_b",
-      "title": "Casablanca, Morocco Walking Tour - Maarif District - 4K 60FPS HDR",
+      "title": "Casablanca, Morocco Walking Tour - Maarif District - 4K 60FPS HDR (Part B)",
       "url": "https://www.youtube.com/watch?v=_eqLEavcGsI",
       "modality": "walking",
       "camera_group": "cam_osmo_walk_2",
       "resolution": "4K60 HDR",
-      "segments": ["00:00:30-00:07:30"],
+      "segments": ["00:00:30-00:08:30"],
+      "fps_extract": 2.0,
+      "weight": 1.1,
+      "notes": "Couverture complementaire des deux cotes du boulevard pour fermer les angles morts."
+    },
+    {
+      "id": "yt_maarif_shopping_nov2026",
+      "title": "CASABLANCA MOROCCO 2026 4K SHOPPING TOUR | Maarif Street (Nov 2026)",
+      "url": "https://www.youtube.com/watch?v=qoI6llo7mAE",
+      "modality": "walking",
+      "camera_group": "cam_walk_maarif_shop_nov26",
+      "resolution": "4K UHD",
+      "segments": ["00:00:30-00:10:00"],
+      "fps_extract": 2.0,
+      "weight": 1.05,
+      "notes": "Marche 4K tres recente (nov 2026) au coeur des rues commercantes du Maarif."
+    },
+    {
+      "id": "yt_maarif_vol11_oct2026",
+      "title": "Casablanca Vol 11 | CASABLANCA - MAARIF 4K (Oct 2026)",
+      "url": "https://www.youtube.com/watch?v=GWXsz8TjkUY",
+      "modality": "walking",
+      "camera_group": "cam_vol11_maarif_oct26",
+      "resolution": "4K UHD",
+      "segments": ["00:00:30-00:10:00"],
+      "fps_extract": 2.0,
+      "weight": 1.05,
+      "notes": "Capture octobre 2026 dediee a Maarif — meme periode saisonniere que m_31-da50o8."
+    },
+    {
+      "id": "yt_city_to_maarif_jul2026",
+      "title": "Casablanca City Center to Maarif | 4K Walk (Juil 2026)",
+      "url": "https://www.youtube.com/watch?v=IKBkqy7jB6g",
+      "modality": "walking",
+      "camera_group": "cam_walk_center_maarif_26",
+      "resolution": "4K UHD",
+      "segments": ["00:28:13-00:38:00"],
       "fps_extract": 2.0,
       "weight": 1.0,
-      "notes": "Couverture complementaire des deux cotes du boulevard pour reduire les angles morts."
+      "notes": "Chapitre officiel '28:13 -> Maarif' avec entree directe vers Twin Center / Zerktouni."
+    },
+    {
+      "id": "yt_jawla4k_maarif_2025",
+      "title": "Maarif Casablanca Walking Tour 4K UHD (Jawla4k Jan 2025)",
+      "url": "https://www.youtube.com/watch?v=FEpDQEB1Rtk",
+      "modality": "walking",
+      "camera_group": "cam_jawla4k_day_25",
+      "resolution": "4K UHD",
+      "segments": ["00:01:00-00:10:00"],
+      "fps_extract": 2.0,
+      "weight": 1.0,
+      "notes": "Marche diurne 4K tres nette dans Maarif (complement d'angles sur les facades)."
     },
     {
       "id": "yt_tawada_maarif_2025",
@@ -108,11 +180,11 @@
       "segments": ["00:02:00-00:10:00"],
       "fps_extract": 1.5,
       "weight": 0.9,
-      "notes": "Vues pietonnes recentes (fin 2025) autour du Twin Center et de Zerktouni."
+      "notes": "Vues pietonnes fin 2025 autour du Twin Center et de Zerktouni."
     },
     {
       "id": "yt_zerktouni_walk_2026",
-      "title": "Casablanca Walking Tour: FROM ZERKTOUNI TO Bourgogne Streets | 4K POV",
+      "title": "Casablanca Walking Tour: FROM ZERKTOUNI TO Bourgogne Streets | 4K POV (Dec 2026)",
       "url": "https://www.youtube.com/watch?v=SLmu-CACVEE",
       "modality": "walking",
       "camera_group": "cam_pov_zerktouni_2026",
@@ -120,43 +192,91 @@
       "segments": ["00:00:15-00:05:30"],
       "fps_extract": 2.0,
       "weight": 0.95,
-      "notes": "Capture tres recente (decembre 2026) couvrant le troncon Zerktouni vers le nord."
+      "notes": "Capture decembre 2026 reliant le carrefour Zerktouni vers le nord."
+    },
+    {
+      "id": "yt_zerktouni_massira_walk_2024",
+      "title": "Tour Maarif via Bd Mohammed Zerktouni & Bd Al Massira (Dec 2024)",
+      "url": "https://www.youtube.com/watch?v=jkny26zAEDI",
+      "modality": "walking",
+      "camera_group": "cam_achtari_zerk_massira",
+      "resolution": "4K UHD",
+      "segments": ["00:00:30-00:10:00"],
+      "fps_extract": 1.5,
+      "weight": 0.95,
+      "notes": "Enchaine directement Bd Mohammed Zerktouni et Bd Al Massira — pont SfM ideal au carrefour Twin Center."
+    },
+    {
+      "id": "yt_zerktouni_renov_2025",
+      "title": "Bd Mohammed Zerktouni Maarif apres renovations (Mars 2025)",
+      "url": "https://www.youtube.com/watch?v=Tgdcwtscfgo",
+      "modality": "walking",
+      "camera_group": "cam_zerktouni_renov_25",
+      "resolution": "4K",
+      "segments": ["00:00:30-00:08:00"],
+      "fps_extract": 1.5,
+      "weight": 0.95,
+      "notes": "Couvre la chaussee et les trottoirs renoves de Zerktouni face au Twin Center."
+    },
+    {
+      "id": "yt_massira_drive_2025",
+      "title": "Driving in Casablanca, MOROCCO - 4K (Part 4 / 2025 - Al Massira Al Khadra)",
+      "url": "https://www.youtube.com/watch?v=s_ijQUu6qTI",
+      "modality": "driving",
+      "camera_group": "cam_drive_massira_2025",
+      "resolution": "4K Drive",
+      "segments": ["00:00:30-00:08:00"],
+      "fps_extract": 1.5,
+      "weight": 0.8,
+      "notes": "Parcours voiture 4K sur l'axe central de Bd Al Massira Al Khadra (bonne parallaxe chaussee + etages moyens)."
+    },
+    {
+      "id": "yt_tawada_drive_twin_2026",
+      "title": "Casablanca City 4K UHD Driving Tour - Twin Center / Zerktouni (Mai 2026)",
+      "url": "https://www.youtube.com/watch?v=cRk_EHHRs1I",
+      "modality": "driving",
+      "camera_group": "cam_tawada_drive_2026",
+      "resolution": "4K UHD",
+      "segments": ["00:02:00-00:09:00"],
+      "fps_extract": 1.5,
+      "weight": 0.75,
+      "notes": "Vues axiales recentes sur Zerktouni et le carrefour Twin Center."
     },
     {
       "id": "yt_anfa_drive_2026",
-      "title": "Casablanca Vol 13 - Boulevard Hassan II & Boulevard Anfa 4K Driving Tour",
+      "title": "Casablanca Vol 13 - Boulevard Hassan II & Boulevard Anfa 4K Driving Tour (Dec 2026)",
       "url": "https://www.youtube.com/watch?v=xUShWvmnz6w",
       "modality": "driving",
       "camera_group": "cam_dash_anfa_2026",
       "resolution": "4K",
       "segments": ["00:04:00-00:09:00"],
       "fps_extract": 1.5,
-      "weight": 0.7,
-      "notes": "Relie l'amorce Bd d'Anfa / Zerktouni. Activer le masque pare-brise + 3DGUT."
+      "weight": 0.75,
+      "notes": "Relie l'amorce Bd d'Anfa / Zerktouni. Masque pare-brise + 3DGUT actives."
     },
     {
       "id": "yt_twin_to_cfc_2026",
-      "title": "A Tour from Twin Center to Casablanca Finance City | From Maarif to Anfa",
+      "title": "A Tour from Twin Center to Casablanca Finance City | From Maarif to Anfa (Dec 2026)",
       "url": "https://www.youtube.com/watch?v=vOSu8lQemtc",
       "modality": "cycling",
       "camera_group": "cam_bike_corridor_2026",
       "resolution": "4K",
       "segments": ["00:00:00-00:04:30"],
       "fps_extract": 2.0,
-      "weight": 0.9,
-      "notes": "Camera libre sans pare-brise reliant Twin Center (Maarif) vers Anfa/CFC."
+      "weight": 0.95,
+      "notes": "Camera libre sans pare-brise au depart du Twin Center (decembre 2026)."
     },
     {
       "id": "yt_casa_drone_2025",
-      "title": "Casablanca Morocco 2025 in 4K Drone Footage",
+      "title": "Casablanca Morocco 2025 in 4K Drone Footage (Twin Center Towers Skyline)",
       "url": "https://www.youtube.com/watch?v=8i2IdONPNH4",
       "modality": "drone",
       "camera_group": "cam_drone_casa_1",
       "resolution": "4K Drone",
-      "segments": ["00:00:30-00:04:00"],
-      "fps_extract": 1.5,
-      "weight": 1.25,
-      "notes": "Plans aeriens pour fermer les toits du Twin Center et la geometrie haute des facades (fusion Aerial-to-Street)."
+      "segments": ["00:00:30-00:04:30"],
+      "fps_extract": 2.0,
+      "weight": 1.35,
+      "notes": "Plans drones ciblant explicitement les Twin Center Towers (fermeture des toits et etages 15-28)."
     },
     {
       "id": "yt_casa_drone_hdr_2025",
@@ -165,15 +285,32 @@
       "modality": "drone",
       "camera_group": "cam_drone_casa_2",
       "resolution": "4K60 HDR Drone",
-      "segments": ["00:01:00-00:05:00"],
-      "fps_extract": 1.5,
-      "weight": 1.25,
-      "notes": "Plans aeriens 60fps HDR pour la parallaxe multi-altitudes."
+      "segments": ["00:01:00-00:05:30"],
+      "fps_extract": 2.0,
+      "weight": 1.35,
+      "notes": "Survols 60fps HDR multi-altitudes pour stabiliser la fusion Aerial-to-Street."
+    },
+    {
+      "id": "yt_casa_drone_aug2026",
+      "title": "Casablanca 2026 Aerial Drone 4K UHD (Aout 2026)",
+      "url": "https://www.youtube.com/watch?v=p9LMq0ZPG0Q",
+      "modality": "drone",
+      "camera_group": "cam_drone_casa_aug26",
+      "resolution": "4K Drone",
+      "segments": ["00:00:20-00:04:30"],
+      "fps_extract": 2.0,
+      "weight": 1.35,
+      "notes": "3e source aerienne 4K toute recente (aout 2026) pour maximiser la parallaxe des hauts d'immeubles."
     }
   ],
   "pipeline": {
-    "target_max_frames": 1800,
-    "min_sharpness_laplacian": 65.0,
+    "quality_profile": "ultra",
+    "max_image_width_px": 3840,
+    "target_max_frames": 3000,
+    "min_sharpness_laplacian": 70.0,
+    "enable_mapillary_stills": true,
+    "enable_wikimedia_stills": true,
+    "mapillary_min_megapixels": 4.0,
     "dynamic_mask_prompts": [
       "car",
       "bus",
@@ -193,12 +330,13 @@
     "sfm_backend": "glomap",
     "pose_init_model": "vggt",
     "gsplat_strategy": "mcmc",
-    "gsplat_max_splats": 3500000,
-    "gsplat_steps": 30000,
+    "gsplat_max_splats": 6500000,
+    "gsplat_steps": 45000,
     "enable_3dgut": true,
     "enable_ppisp": true,
     "enable_depth_loss": true,
-    "difix_passes": 2,
+    "difix_passes": 3,
+    "difix_novel_views": 96,
     "difix_model": "nvidia/difix_ref",
     "export_formats": ["ply", "spz", "compressed_ply", "3dtiles"]
   },

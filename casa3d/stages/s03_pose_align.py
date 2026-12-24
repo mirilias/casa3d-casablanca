@@ -19,12 +19,13 @@ def _build_sfm_script(zone: ZoneConfig, workdir: Path) -> str:
     db_path = pose_dir / "colmap.db"
     sparse_dir = pose_dir / "sparse"
 
+    max_features = 16384 if zone.pipeline.quality_profile == "ultra" else 12288
     lines = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
         f'mkdir -p "{sparse_dir}"',
         "",
-        "# Casa3D Stage 3 — Pose estimation multi-cameras (Walking + Driving + Drone)",
+        f"# Casa3D Stage 3 ({zone.pipeline.quality_profile.upper()}) — Pose estimation multi-cameras (Walking + Driving + Drone + Stills HD)",
         "# Chaque sous-dossier de images/ (camera_group) recoit ses propres parametres intrinseques OPENCV.",
         f'colmap feature_extractor \\',
         f'  --database_path "{db_path}" \\',
@@ -32,7 +33,7 @@ def _build_sfm_script(zone: ZoneConfig, workdir: Path) -> str:
         f'  --ImageReader.mask_path "{masks_dir}" \\',
         "  --ImageReader.camera_model OPENCV \\",
         "  --ImageReader.single_camera_per_folder 1 \\",
-        "  --SiftExtraction.max_num_features 12288 \\",
+        f"  --SiftExtraction.max_num_features {max_features} \\",
         "  --SiftExtraction.estimate_affine_shape 1 \\",
         "  --SiftExtraction.domain_size_pooling 1",
         "",

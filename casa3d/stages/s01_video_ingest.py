@@ -1,4 +1,4 @@
-"""Stage 1: 4K YouTube video harvesting, adaptive keyframe extraction, and sharpness QA filtering."""
+"""Stage 1: 4K YouTube video harvesting, Mapillary/Wikimedia HD stills, and sharpness QA filtering."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import json
 import math
 import shutil
 import subprocess
+import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,136 @@ class FrameScore:
     mean_luma: float
     clipped_ratio: float
     keep: bool
+
+
+def build_mapillary_v4_query_url(zone: ZoneConfig) -> str:
+    """Build Mapillary Graph API v4 bbox query URL with Dec 2026 min_megapixels filter."""
+    b = zone.bbox_wgs84
+    params = urllib.parse.urlencode(
+        {
+            "bbox": f"{b.west},{b.south},{b.east},{b.north}",
+            "min_megapixels": f"{zone.pipeline.mapillary_min_megapixels:.1f}",
+            "fields": "id,captured_at,compass_angle,geometry,camera_type,thumb_2048_url,thumb_original_url",
+            "limit": "2000",
+        }
+    )
+    return f"https://graph.mapillary.com/images?{params}"
+
+
+def build_wikimedia_geosearch_url(zone: ZoneConfig, radius_m: int = 450) -> str:
+    """Build keyless Wikimedia Commons GeoSearch API URL for high-res DSLR architectural stills."""
+    params = urllib.parse.urlencode(
+        {
+            "action": "query",
+            "format": "json",
+            "generator": "geosearch",
+            "ggsnamespace": "6",
+            "ggscoord": f"{zone.origin_wgs84.lat}|{zone.origin_wgs84.lon}",
+            "ggsradius": str(min(10000, max(100, radius_m))),
+            "ggslimit": "100",
+            "prop": "imageinfo|coordinates",
+            "iiprop": "url|size|mime",
+        }
+    )
+    return f"https://commons.wikimedia.org/w/api.php?{params}"
+
+
+STILLS_HARVESTER_SCRIPT = '''#!/usr/bin/env python3
+"""Harvest high-resolution zero-video-compression stills from Mapillary API v4 & Wikimedia Commons.
+
+Injects razor-sharp architectural photos (and COLMAP GPS priors) alongside 4K YouTube frames.
+Set MAPILLARY_TOKEN in your environment to enable Mapillary API v4 downloads (free at mapillary.com/developer).
+"""
+import argparse
+import json
+import os
+import urllib.request
+from pathlib import Path
+
+
+def fetch_json(url: str, headers: dict | None = None) -> dict:
+    req = urllib.request.Request(url, headers=headers or {"User-Agent": "Casa3D-Pipeline/0.2"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def download_file(url: str, dst: Path) -> None:
+    if dst.exists():
+        return
+    req = urllib.request.Request(url, headers={"User-Agent": "Casa3D-Pipeline/0.2"})
+    with urllib.request.urlopen(req, timeout=45) as resp:
+        dst.write_bytes(resp.read())
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("--frames-raw", required=True)
+    p.add_argument("--mapillary-url", required=True)
+    p.add_argument("--wikimedia-url", required=True)
+    p.add_argument("--gps-out", required=True)
+    p.add_argument("--max-stills", type=int, default=250)
+    args = p.parse_args()
+
+    raw_root = Path(args.frames_raw)
+    gps_lines = []
+
+    # 1. Mapillary API v4 (requires free MAPILLARY_TOKEN)
+    token = os.environ.get("MAPILLARY_TOKEN", "").strip()
+    if token:
+        mly_dir = raw_root / "cam_stills_mapillary"
+        mly_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            data = fetch_json(args.mapillary_url, headers={"Authorization": f"OAuth {token}", "User-Agent": "Casa3D/0.2"})
+            for item in data.get("data", [])[: args.max_stills]:
+                img_url = item.get("thumb_original_url") or item.get("thumb_2048_url")
+                if not img_url:
+                    continue
+                fname = f"mly_{item['id']}.jpg"
+                download_file(img_url, mly_dir / fname)
+                coords = (item.get("geometry") or {}).get("coordinates")
+                if coords and len(coords) >= 2:
+                    gps_lines.append(f"cam_stills_mapillary/{fname} {coords[1]:.7f} {coords[0]:.7f} 52.0")
+            print(f"[Mapillary] Downloaded {len(list(mly_dir.glob('*.jpg')))} HD street-level stills.")
+        except Exception as exc:
+            print(f"[Mapillary] Skipped ({exc})")
+    else:
+        print("[Mapillary] Set MAPILLARY_TOKEN to also pull HD geotagged street stills (optional).")
+
+    # 2. Wikimedia Commons (free, keyless DSLR architectural stills)
+    wm_dir = raw_root / "cam_stills_wikimedia"
+    wm_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        wm = fetch_json(args.wikimedia_url)
+        pages = (wm.get("query") or {}).get("pages") or {}
+        saved = 0
+        for pid, page in pages.items():
+            info_list = page.get("imageinfo") or []
+            if not info_list:
+                continue
+            info = info_list[0]
+            if info.get("mime") not in {"image/jpeg", "image/png"}:
+                continue
+            if int(info.get("width", 0)) < 1600:
+                continue
+            ext = ".png" if info.get("mime") == "image/png" else ".jpg"
+            fname = f"wm_{pid}{ext}"
+            download_file(info["url"], wm_dir / fname)
+            saved += 1
+            coords = (page.get("coordinates") or [None])[0]
+            if coords:
+                gps_lines.append(f"cam_stills_wikimedia/{fname} {coords['lat']:.7f} {coords['lon']:.7f} 52.0")
+        print(f"[Wikimedia] Downloaded {saved} high-res DSLR stills (>=1600px).")
+    except Exception as exc:
+        print(f"[Wikimedia] Skipped ({exc})")
+
+    if gps_lines:
+        Path(args.gps_out).write_text("\\n".join(gps_lines) + "\\n", encoding="utf-8")
+        print(f"[GPS Priors] Wrote {len(gps_lines)} geotagged anchors to {args.gps_out}")
+
+
+if __name__ == "__main__":
+    main()
+'''
 
 
 def compute_image_metrics(image_path: Path) -> tuple[float, float, float]:
@@ -46,7 +177,6 @@ def compute_image_metrics(image_path: Path) -> tuple[float, float, float]:
 
     with Image.open(image_path) as im:
         gray = im.convert("L")
-        # Resize very large frames for fast consistent scoring
         if gray.width > 960:
             ratio = 960.0 / gray.width
             gray = gray.resize((960, max(1, int(gray.height * ratio))), Image.Resampling.BILINEAR)
@@ -74,9 +204,8 @@ def score_and_select_frames(
     scores: list[FrameScore] = []
     for p in image_paths:
         group = p.parent.name
-        modality = (modality_by_group or {}).get(group, "unknown")
+        modality = (modality_by_group or {}).get(group, "stills" if "stills" in group else "unknown")
         sharp, luma, clipped = compute_image_metrics(p)
-        # Reject extreme under/overexposure or heavy motion blur
         is_exposed = 28.0 <= luma <= 232.0 and clipped < 0.35
         keep = sharp >= min_sharpness and is_exposed
         scores.append(
@@ -93,7 +222,6 @@ def score_and_select_frames(
 
     kept = [s for s in scores if s.keep]
     if len(kept) > max_frames:
-        # Uniform temporal thinning across kept frames so spatial coverage stays balanced
         step = len(kept) / max_frames
         chosen_indices = {int(math.floor(i * step)) for i in range(max_frames)}
         kept_paths = {kept[idx].path for idx in chosen_indices if idx < len(kept)}
@@ -103,15 +231,25 @@ def score_and_select_frames(
     return scores
 
 
-def _build_harvest_script(zone: ZoneConfig, workdir: Path) -> str:
+def _build_harvest_script(
+    zone: ZoneConfig,
+    workdir: Path,
+    *,
+    cookies_file: Path | None = None,
+) -> str:
     raw_dir = workdir / "01_ingest" / "raw_videos"
     frames_dir = workdir / "01_ingest" / "frames_raw"
+    max_w = zone.pipeline.max_image_width_px
+    qscale = 1 if zone.pipeline.quality_profile == "ultra" else 2
+    cookie_flag = f'--cookies "{cookies_file}" ' if cookies_file else '${YT_COOKIES:+--cookies "$YT_COOKIES"} '
+
     lines = [
         "#!/usr/bin/env bash",
         "set -euo pipefail",
         f'mkdir -p "{raw_dir}" "{frames_dir}"',
         "",
-        "# Casa3D Stage 1 — Telechargement cible 4K (segments uniquement) + extraction keyframes",
+        f"# Casa3D Stage 1 ({zone.pipeline.quality_profile.upper()}) — Extraction jusqu'a {max_w}px (qscale={qscale})",
+        "# Astuce VM Cloud: exportez YT_COOKIES=/chemin/cookies.txt si YouTube demande une session.",
     ]
     for src in zone.youtube_sources:
         vid_out = raw_dir / f"{src.id}.mp4"
@@ -122,16 +260,34 @@ def _build_harvest_script(zone: ZoneConfig, workdir: Path) -> str:
                 f'echo ">>> [{src.modality.upper()}] {src.title}"',
                 f'mkdir -p "{cam_dir}"',
                 (
-                    f'yt-dlp -f "bestvideo[height<=2160][ext=mp4]/bestvideo[height<=2160]/best" '
+                    f'yt-dlp {cookie_flag}'
+                    f'-f "bestvideo[height<=2160][ext=mp4]/bestvideo[height<=2160]/best" '
                     f"{sec_flags} --force-keyframes-at-cuts "
-                    f'-o "{vid_out}" "{src.url}"'
+                    f'-o "{vid_out}" "{src.url}" || echo "WARN: echec temporaire sur {src.id}, suite..."'
                 ),
+                f'if [ -f "{vid_out}" ]; then',
                 (
-                    f'ffmpeg -hide_banner -loglevel warning -i "{vid_out}" '
-                    f'-vf "fps={src.fps_extract},scale=min(1920\\,iw):-2" '
-                    f'-qscale:v 2 "{cam_dir}/{src.id}_%05d.jpg"'
+                    f'  ffmpeg -hide_banner -loglevel warning -i "{vid_out}" '
+                    f'-vf "fps={src.fps_extract},scale=min({max_w}\\,iw):-2" '
+                    f'-qscale:v {qscale} "{cam_dir}/{src.id}_%05d.jpg"'
                 ),
+                "fi",
                 "",
+            ]
+        )
+
+    if zone.pipeline.enable_mapillary_stills or zone.pipeline.enable_wikimedia_stills:
+        stills_script = workdir / "01_ingest" / "harvest_stills.py"
+        gps_out = workdir / "01_ingest" / "gps_priors.txt"
+        lines.extend(
+            [
+                'echo ">>> [STILLS HD] Recuperation photos haute resolution Mapillary API v4 + Wikimedia Commons"',
+                (
+                    f'python3 "{stills_script}" --frames-raw "{frames_dir}" '
+                    f'--mapillary-url "{build_mapillary_v4_query_url(zone)}" '
+                    f'--wikimedia-url "{build_wikimedia_geosearch_url(zone)}" '
+                    f'--gps-out "{gps_out}"'
+                ),
             ]
         )
     return "\n".join(lines) + "\n"
@@ -142,8 +298,9 @@ def run_video_ingest(
     workdir: Path,
     *,
     dry_run: bool = True,
+    cookies_file: Path | None = None,
 ) -> dict[str, Any]:
-    """Prepare or execute 4K video harvesting and run frame quality filtering."""
+    """Prepare or execute 4K video + HD stills harvesting and run frame quality filtering."""
     ingest_dir = workdir / "01_ingest"
     frames_raw = ingest_dir / "frames_raw"
     frames_clean = ingest_dir / "images"
@@ -151,8 +308,15 @@ def run_video_ingest(
     frames_raw.mkdir(parents=True, exist_ok=True)
     frames_clean.mkdir(parents=True, exist_ok=True)
 
+    stills_script = ingest_dir / "harvest_stills.py"
+    stills_script.write_text(STILLS_HARVESTER_SCRIPT, encoding="utf-8")
+    stills_script.chmod(0o755)
+
     script_path = ingest_dir / "harvest_4k.sh"
-    script_path.write_text(_build_harvest_script(zone, workdir), encoding="utf-8")
+    script_path.write_text(
+        _build_harvest_script(zone, workdir, cookies_file=cookies_file),
+        encoding="utf-8",
+    )
     script_path.chmod(0o755)
 
     executed = False
@@ -187,10 +351,16 @@ def run_video_ingest(
     manifest = {
         "stage": "s01_video_ingest",
         "zone_id": zone.zone_id,
+        "quality_profile": zone.pipeline.quality_profile,
+        "max_image_width_px": zone.pipeline.max_image_width_px,
         "dry_run": dry_run,
         "executed_download": executed,
+        "cookies_file": str(cookies_file) if cookies_file else None,
         "sources_configured": len(zone.youtube_sources),
         "harvest_script": str(script_path),
+        "stills_harvester": str(stills_script),
+        "mapillary_v4_url": build_mapillary_v4_query_url(zone),
+        "wikimedia_geosearch_url": build_wikimedia_geosearch_url(zone),
         "frames_scanned": len(scores),
         "frames_kept": kept_count,
         "camera_groups": sorted({s.camera_group for s in zone.youtube_sources}),

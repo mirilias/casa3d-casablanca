@@ -180,6 +180,49 @@ class TestCasa3DPipeline(unittest.TestCase):
             tileset = json.loads((work / "06_export" / "3dtiles" / "tileset.json").read_text())
             self.assertIn("KHR_gaussian_splatting", tileset["extensionsUsed"])
 
+    def test_ultra_twin_center_sources_stills_and_cookies(self) -> None:
+        from casa3d.stages.s01_video_ingest import (
+            build_mapillary_v4_query_url,
+            build_wikimedia_geosearch_url,
+        )
+
+        twin = load_zone_config("twin_center_massira")
+        self.assertGreaterEqual(len(twin.youtube_sources), 18)
+        self.assertEqual(twin.pipeline.quality_profile, "ultra")
+        self.assertEqual(twin.pipeline.max_image_width_px, 3840)
+        self.assertEqual(twin.pipeline.gsplat_max_splats, 6_500_000)
+        self.assertEqual(twin.pipeline.difix_novel_views, 96)
+
+        mly_url = build_mapillary_v4_query_url(twin)
+        self.assertIn("graph.mapillary.com/images", mly_url)
+        self.assertIn("min_megapixels=4.0", mly_url)
+
+        wm_url = build_wikimedia_geosearch_url(twin)
+        self.assertIn("commons.wikimedia.org/w/api.php", wm_url)
+        self.assertIn("geosearch", wm_url)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "ultra_run"
+            fake_cookies = Path(tmp) / "yt_cookies.txt"
+            fake_cookies.write_text("# Netscape HTTP Cookie File\n", encoding="utf-8")
+            rc = cli_main(
+                [
+                    "ingest",
+                    "--zone",
+                    "twin_center_massira",
+                    "--workdir",
+                    str(work),
+                    "--cookies",
+                    str(fake_cookies),
+                ]
+            )
+            self.assertEqual(rc, 0)
+            script = (work / "01_ingest" / "harvest_4k.sh").read_text(encoding="utf-8")
+            self.assertIn("--cookies", script)
+            self.assertIn("3840", script)
+            self.assertIn("harvest_stills.py", script)
+            self.assertTrue((work / "01_ingest" / "harvest_stills.py").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

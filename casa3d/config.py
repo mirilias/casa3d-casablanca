@@ -66,8 +66,13 @@ class CameraPreset:
 
 @dataclass
 class PipelineParams:
+    quality_profile: str = "standard"  # standard | ultra
+    max_image_width_px: int = 1920
     target_max_frames: int = 1800
     min_sharpness_laplacian: float = 65.0
+    enable_mapillary_stills: bool = True
+    enable_wikimedia_stills: bool = True
+    mapillary_min_megapixels: float = 4.0
     dynamic_mask_prompts: list[str] = field(default_factory=list)
     mask_dilation_px: int = 14
     sfm_backend: str = "glomap"
@@ -79,6 +84,7 @@ class PipelineParams:
     enable_ppisp: bool = True
     enable_depth_loss: bool = True
     difix_passes: int = 2
+    difix_novel_views: int = 48
     difix_model: str = "nvidia/difix_ref"
     export_formats: list[str] = field(default_factory=lambda: ["ply", "spz", "3dtiles"])
 
