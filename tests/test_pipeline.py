@@ -1199,6 +1199,7 @@ class TestCasa3DPipeline(unittest.TestCase):
                     "-DOPENGL_ENABLED=OFF",
                     "-DONNX_ENABLED=OFF",
                     "--recursive",
+                    "editables",
                     "rich",
                     "pillow_heif",
                 ):

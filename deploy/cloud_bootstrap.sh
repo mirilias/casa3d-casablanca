@@ -112,7 +112,7 @@ pip3 install $PIP_FLAGS --ignore-installed -U pip setuptools wheel
 pip3 install $PIP_FLAGS torch==2.9.1 torchvision==0.24.1 --index-url https://download.pytorch.org/whl/cu128
 pip3 install $PIP_FLAGS --ignore-installed \
   ninja "numpy>=2.0,<3.0" rich pyyaml requests packaging typing-extensions \
-  "hatchling>=1.25" "hatch-vcs>=0.4"
+  "hatchling>=1.25" "hatch-vcs>=0.4" editables
 
 # 4. gsplat v1.6+ (main) + PPISP + fused-ssim + fused-bilagrid (requires glm git submodule!)
 if [ ! -d "/opt/gsplat" ]; then
@@ -120,35 +120,59 @@ if [ ! -d "/opt/gsplat" ]; then
   $SUDO chown -R "$(id -u):$(id -g)" /opt/gsplat
 fi
 git -C /opt/gsplat submodule update --init --recursive
-pip3 install $PIP_FLAGS --no-build-isolation -e /opt/gsplat
-pip3 install $PIP_FLAGS --no-build-isolation \
-  --extra-index-url https://download.pytorch.org/whl/cu128 \
-  -r /opt/gsplat/examples/requirements.txt
+if ! python3 -c "from gsplat import csrc" >/dev/null 2>&1; then
+  pip3 install $PIP_FLAGS --no-build-isolation -e /opt/gsplat
+else
+  echo ">>> gsplat CUDA (csrc) deja compile et installe."
+fi
+if ! python3 -c "import fused_ssim, fused_bilagrid, ppisp, viser, nerfview" >/dev/null 2>&1; then
+  pip3 install $PIP_FLAGS --no-build-isolation \
+    --extra-index-url https://download.pytorch.org/whl/cu128 \
+    -r /opt/gsplat/examples/requirements.txt
+else
+  echo ">>> gsplat examples (PPISP/fused-ssim/fused-bilagrid/viser) deja installes."
+fi
 
 # 5. Vision / Masking / Depth / SfM / Export Python stack (3dgsconverter installed from GitHub — not on PyPI!)
-#    Includes pycolmap>=4.2.0 (COLMAP 4.2.1 rigs/frames schema & hloc@main), hatchling/hatch-vcs + moviepy/evo (DA3),
+#    Includes pycolmap>=4.2.0 (COLMAP 4.2.1 rigs/frames schema & hloc@main), hatchling/hatch-vcs/editables + moviepy/evo (DA3),
 #    geffnet (DSINE surface normals), hydra-core/iopath (SAM2), and yt-dlp[default] (2026 YouTube EJS solver with Node 22).
-pip3 install $PIP_FLAGS \
-  "yt-dlp[default]" opencv-python-headless pillow pillow_heif numpy scipy requests plyfile \
-  "pycolmap>=4.2.0,<5" "hatchling>=1.25" "hatch-vcs>=0.4" \
-  "hydra-core>=1.3.2" "iopath>=0.1.10" "moviepy==1.0.3" evo geffnet \
-  "transformers>=4.46.0" accelerate timm huggingface_hub \
-  kornia einops omegaconf safetensors h5py addict trimesh gdown plotly splatreg \
-  git+https://github.com/francescofugazzi/3dgsconverter.git
+if ! python3 -c "import yt_dlp, pycolmap, geffnet, transformers, kornia, trimesh, splatreg" >/dev/null 2>&1; then
+  pip3 install $PIP_FLAGS \
+    "yt-dlp[default]" opencv-python-headless pillow pillow_heif numpy scipy requests plyfile \
+    "pycolmap>=4.2.0,<5" "hatchling>=1.25" "hatch-vcs>=0.4" editables \
+    "hydra-core>=1.3.2" "iopath>=0.1.10" "moviepy==1.0.3" evo geffnet \
+    "transformers>=4.46.0" accelerate timm huggingface_hub \
+    kornia einops omegaconf safetensors h5py addict trimesh gdown plotly splatreg \
+    git+https://github.com/francescofugazzi/3dgsconverter.git
+else
+  echo ">>> Stack Python Vision/SfM/Export deja installe."
+fi
 
-SAM2_BUILD_CUDA=0 pip3 install $PIP_FLAGS --no-build-isolation \
-  git+https://github.com/facebookresearch/sam2.git
+if ! python3 -c "import sam2" >/dev/null 2>&1; then
+  SAM2_BUILD_CUDA=0 pip3 install $PIP_FLAGS --no-build-isolation \
+    git+https://github.com/facebookresearch/sam2.git
+else
+  echo ">>> SAM2 deja installe."
+fi
 
-pip3 install $PIP_FLAGS --no-deps \
-  git+https://github.com/cvg/LightGlue.git \
-  git+https://github.com/cvg/Hierarchical-Localization.git
+if ! python3 -c "import lightglue, hloc" >/dev/null 2>&1; then
+  pip3 install $PIP_FLAGS --no-deps \
+    git+https://github.com/cvg/LightGlue.git \
+    git+https://github.com/cvg/Hierarchical-Localization.git
+else
+  echo ">>> LightGlue + hloc deja installes."
+fi
 
 if [ ! -d "/opt/Depth-Anything-3" ]; then
   $SUDO git clone --depth 1 --recursive https://github.com/ByteDance-Seed/Depth-Anything-3.git /opt/Depth-Anything-3
   $SUDO chown -R "$(id -u):$(id -g)" /opt/Depth-Anything-3
 fi
 git -C /opt/Depth-Anything-3 submodule update --init --recursive
-pip3 install $PIP_FLAGS --no-build-isolation --no-deps -e /opt/Depth-Anything-3
+if ! python3 -c "import depth_anything_3" >/dev/null 2>&1; then
+  pip3 install $PIP_FLAGS --no-build-isolation --no-deps -e /opt/Depth-Anything-3
+else
+  echo ">>> Depth-Anything-3 deja installe."
+fi
 
 # 6. Isolated /opt/difix_venv for NVIDIA Difix3D+ (prevents diffusers==0.25.1 / transformers==4.38.0 clash with SAM2)
 if [ ! -d "/opt/Difix3D" ]; then
@@ -158,11 +182,15 @@ fi
 if [ ! -x "/opt/difix_venv/bin/python" ]; then
   $SUDO python3 -m venv /opt/difix_venv
   $SUDO chown -R "$(id -u):$(id -g)" /opt/difix_venv
+fi
+if ! /opt/difix_venv/bin/python -c "import torch, diffusers, transformers, peft, accelerate" >/dev/null 2>&1; then
   /opt/difix_venv/bin/pip install -U pip
   /opt/difix_venv/bin/pip install torch==2.9.1 torchvision==0.24.1 --index-url https://download.pytorch.org/whl/cu128
   /opt/difix_venv/bin/pip install \
     diffusers==0.25.1 transformers==4.38.0 huggingface-hub==0.25.1 peft==0.9.0 \
-    einops accelerate safetensors pillow numpy tqdm imageio
+    accelerate==0.27.2 "numpy<2" einops safetensors pillow tqdm imageio
+else
+  echo ">>> /opt/difix_venv deja pret."
 fi
 
 # 6b. Isolated /opt/seedvr2_venv for ByteDance SeedVR2 (ICLR 2026) standalone VAE-tiled CLI
@@ -173,12 +201,16 @@ fi
 if [ ! -x "/opt/seedvr2_venv/bin/python" ]; then
   $SUDO python3 -m venv /opt/seedvr2_venv
   $SUDO chown -R "$(id -u):$(id -g)" /opt/seedvr2_venv
+fi
+if ! /opt/seedvr2_venv/bin/python -c "import torch, diffusers, peft, rotary_embedding_torch, omegaconf, gguf" >/dev/null 2>&1; then
   /opt/seedvr2_venv/bin/pip install -U pip
   /opt/seedvr2_venv/bin/pip install torch==2.9.1 torchvision==0.24.1 --index-url https://download.pytorch.org/whl/cu128
   /opt/seedvr2_venv/bin/pip install \
     "diffusers>=0.33.1" "peft>=0.17.0" "rotary_embedding_torch>=0.5.3" \
     "omegaconf>=2.3.0" safetensors einops gguf psutil tqdm numpy \
     opencv-python-headless pillow matplotlib huggingface_hub
+else
+  echo ">>> /opt/seedvr2_venv deja pret."
 fi
 
 # 7. Niantic SPZ CLI (exact CMake flag -DSPZ_BUILD_TOOLS=ON, no silent || true)
@@ -192,7 +224,7 @@ if ! command -v ply_to_spz >/dev/null 2>&1; then
 fi
 
 # 8. Install Casa3D package
-pip3 install $PIP_FLAGS --no-deps -e .
+pip3 install $PIP_FLAGS --no-build-isolation --no-deps -e .
 
 export GSPLAT_EXAMPLES=/opt/gsplat/examples
 export GSPLAT_TRAINER=/opt/gsplat/examples/simple_trainer.py

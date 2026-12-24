@@ -53,7 +53,7 @@ RUN pip3 install --break-system-packages --ignore-installed --upgrade pip setupt
       --index-url https://download.pytorch.org/whl/cu128 && \
     pip3 install --break-system-packages --ignore-installed \
       ninja "numpy>=2.0,<3.0" rich pyyaml requests packaging typing-extensions \
-      "hatchling>=1.25" "hatch-vcs>=0.4"
+      "hatchling>=1.25" "hatch-vcs>=0.4" editables
 
 # 5. nerfstudio-project/gsplat (main -> 3DGUT + MCMC + PPISP + fused-ssim + fused-bilagrid; requires glm git submodule!)
 # Use --extra-index-url cu128 + --no-build-isolation so PyTorch cu128 is preserved and CUDA extensions compile cleanly.
@@ -66,14 +66,14 @@ RUN git clone --depth 1 --recursive https://github.com/nerfstudio-project/gsplat
 # 6. Video harvesting, Grounded-SAM2, hloc/LightGlue, Depth Anything 3, splatreg, and 3dgsconverter (GitHub — not on PyPI)
 #    Explicitly include:
 #    - pycolmap>=4.2.0,<5 (matches COLMAP 4.2.1 rigs/frames DB schema & hloc@main pycolmap.Database)
-#    - hatchling + hatch-vcs (required by Depth-Anything-3 pyproject.toml under --no-build-isolation)
+#    - hatchling + hatch-vcs + editables (required by Depth-Anything-3 pyproject.toml under --no-build-isolation)
 #    - moviepy==1.0.3 + evo (imported at module top-level by depth_anything_3.api -> utils.export/pose_align)
 #    - hydra-core + iopath (required by facebookresearch/sam2)
 #    - geffnet (required by hugoycj/DSINE-hub calibrated surface normal estimation)
 #    - yt-dlp[default] (bundles yt-dlp-ejs JS challenge solver for 2026 YouTube + Node 22)
 RUN pip3 install --break-system-packages \
     "yt-dlp[default]" opencv-python-headless pillow pillow_heif numpy scipy requests plyfile \
-    "pycolmap>=4.2.0,<5" "hatchling>=1.25" "hatch-vcs>=0.4" \
+    "pycolmap>=4.2.0,<5" "hatchling>=1.25" "hatch-vcs>=0.4" editables \
     "hydra-core>=1.3.2" "iopath>=0.1.10" "moviepy==1.0.3" evo geffnet \
     "transformers>=4.46.0" accelerate timm huggingface_hub \
     kornia einops omegaconf safetensors h5py addict trimesh gdown plotly splatreg \
@@ -96,7 +96,7 @@ RUN git clone --depth 1 https://github.com/nv-tlabs/Difix3D.git /opt/Difix3D && 
       --index-url https://download.pytorch.org/whl/cu128 && \
     /opt/difix_venv/bin/pip install \
       diffusers==0.25.1 transformers==4.38.0 huggingface-hub==0.25.1 peft==0.9.0 \
-      einops accelerate safetensors pillow numpy tqdm imageio
+      accelerate==0.27.2 "numpy<2" einops safetensors pillow tqdm imageio
 
 # 7b. ByteDance SeedVR2 (ICLR 2026) standalone VAE-tiled CLI in isolated /opt/seedvr2_venv
 #     (requires diffusers>=0.33.1 + peft>=0.17.0, isolated from /opt/difix_venv's diffusers==0.25.1).
