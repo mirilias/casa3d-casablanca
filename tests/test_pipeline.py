@@ -1193,10 +1193,12 @@ class TestCasa3DPipeline(unittest.TestCase):
                     "python3-pip",
                     "libglew-dev",
                     "libopengl-dev",
+                    "libglm-dev",
                     "libopenblas-dev",
                     "liblapack-dev",
                     "-DOPENGL_ENABLED=OFF",
                     "-DONNX_ENABLED=OFF",
+                    "--recursive",
                     "rich",
                     "pillow_heif",
                 ):

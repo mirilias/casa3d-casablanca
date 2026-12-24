@@ -64,7 +64,7 @@ if command -v apt-get >/dev/null 2>&1; then
     libeigen3-dev libopenimageio-dev openimageio-tools libmetis-dev \
     libgoogle-glog-dev libsqlite3-dev libcgal-dev libceres-dev libsuitesparse-dev \
     libopenblas-dev liblapack-dev \
-    libglew-dev libgl-dev libglx-dev libopengl-dev libglu1-mesa-dev \
+    libglew-dev libgl-dev libglx-dev libopengl-dev libglu1-mesa-dev libglm-dev \
     libcurl4-openssl-dev libssl-dev libgl1 libglib2.0-0
   $SUDO mkdir -p /usr/include/opencv4
 
@@ -114,11 +114,12 @@ pip3 install $PIP_FLAGS --ignore-installed \
   ninja "numpy>=2.0,<3.0" rich pyyaml requests packaging typing-extensions \
   "hatchling>=1.25" "hatch-vcs>=0.4"
 
-# 4. gsplat v1.6+ (main) + PPISP + fused-ssim + fused-bilagrid
+# 4. gsplat v1.6+ (main) + PPISP + fused-ssim + fused-bilagrid (requires glm git submodule!)
 if [ ! -d "/opt/gsplat" ]; then
-  $SUDO git clone --depth 1 https://github.com/nerfstudio-project/gsplat.git /opt/gsplat
+  $SUDO git clone --depth 1 --recursive https://github.com/nerfstudio-project/gsplat.git /opt/gsplat
   $SUDO chown -R "$(id -u):$(id -g)" /opt/gsplat
 fi
+git -C /opt/gsplat submodule update --init --recursive
 pip3 install $PIP_FLAGS --no-build-isolation -e /opt/gsplat
 pip3 install $PIP_FLAGS --no-build-isolation \
   --extra-index-url https://download.pytorch.org/whl/cu128 \
@@ -143,9 +144,10 @@ pip3 install $PIP_FLAGS --no-deps \
   git+https://github.com/cvg/Hierarchical-Localization.git
 
 if [ ! -d "/opt/Depth-Anything-3" ]; then
-  $SUDO git clone --depth 1 https://github.com/ByteDance-Seed/Depth-Anything-3.git /opt/Depth-Anything-3
+  $SUDO git clone --depth 1 --recursive https://github.com/ByteDance-Seed/Depth-Anything-3.git /opt/Depth-Anything-3
   $SUDO chown -R "$(id -u):$(id -g)" /opt/Depth-Anything-3
 fi
+git -C /opt/Depth-Anything-3 submodule update --init --recursive
 pip3 install $PIP_FLAGS --no-build-isolation --no-deps -e /opt/Depth-Anything-3
 
 # 6. Isolated /opt/difix_venv for NVIDIA Difix3D+ (prevents diffusers==0.25.1 / transformers==4.38.0 clash with SAM2)

@@ -19,7 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libeigen3-dev libopenimageio-dev openimageio-tools libmetis-dev \
     libgoogle-glog-dev libsqlite3-dev libcgal-dev libceres-dev libsuitesparse-dev \
     libopenblas-dev liblapack-dev \
-    libglew-dev libgl-dev libglx-dev libopengl-dev libglu1-mesa-dev \
+    libglew-dev libgl-dev libglx-dev libopengl-dev libglu1-mesa-dev libglm-dev \
     libcurl4-openssl-dev libssl-dev libgl1 libglib2.0-0 \
     && mkdir -p /usr/include/opencv4 /cache/huggingface /cache/torch \
     && rm -rf /var/lib/apt/lists/*
@@ -55,9 +55,9 @@ RUN pip3 install --break-system-packages --ignore-installed --upgrade pip setupt
       ninja "numpy>=2.0,<3.0" rich pyyaml requests packaging typing-extensions \
       "hatchling>=1.25" "hatch-vcs>=0.4"
 
-# 5. nerfstudio-project/gsplat (main -> 3DGUT + MCMC + PPISP + fused-ssim + fused-bilagrid)
+# 5. nerfstudio-project/gsplat (main -> 3DGUT + MCMC + PPISP + fused-ssim + fused-bilagrid; requires glm git submodule!)
 # Use --extra-index-url cu128 + --no-build-isolation so PyTorch cu128 is preserved and CUDA extensions compile cleanly.
-RUN git clone --depth 1 https://github.com/nerfstudio-project/gsplat.git /opt/gsplat && \
+RUN git clone --depth 1 --recursive https://github.com/nerfstudio-project/gsplat.git /opt/gsplat && \
     pip3 install --break-system-packages --no-build-isolation -e /opt/gsplat && \
     pip3 install --break-system-packages --no-build-isolation \
       --extra-index-url https://download.pytorch.org/whl/cu128 \
@@ -83,7 +83,7 @@ RUN pip3 install --break-system-packages \
     pip3 install --break-system-packages --no-deps \
       git+https://github.com/cvg/LightGlue.git \
       git+https://github.com/cvg/Hierarchical-Localization.git && \
-    git clone --depth 1 https://github.com/ByteDance-Seed/Depth-Anything-3.git /opt/Depth-Anything-3 && \
+    git clone --depth 1 --recursive https://github.com/ByteDance-Seed/Depth-Anything-3.git /opt/Depth-Anything-3 && \
     pip3 install --break-system-packages --no-build-isolation --no-deps -e /opt/Depth-Anything-3
 
 # 7. NVIDIA Difix3D+ in an isolated venv (/opt/difix_venv) so diffusers==0.25.1 / transformers==4.38.0
