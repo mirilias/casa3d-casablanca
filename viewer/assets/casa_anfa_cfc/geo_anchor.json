@@ -1,0 +1,205 @@
+{
+  "zone_id": "casa_anfa_cfc",
+  "zone_name": "Casa Anfa / CFC -> Boulevard de l'Aeropostale & Anfa Park",
+  "district": "Casa Anfa / Casablanca Finance City",
+  "data_source": "curated_casablanca_landmarks",
+  "origin_wgs84": {
+    "lat": 33.56348,
+    "lon": -7.66118,
+    "alt": 49.0,
+    "label": "Tour CFC / Place Financiere (Casa Anfa)"
+  },
+  "origin_ecef_m": [
+    5272731.4592,
+    -709263.8198,
+    3506230.4625
+  ],
+  "cesium_enu_to_ecef_4x4": [
+    0.13331472711460154,
+    0.9910737528228458,
+    0.0,
+    0.0,
+    -0.5479255678484858,
+    0.07370445171086175,
+    0.8332738000776909,
+    0.0,
+    0.8258357921719509,
+    -0.1110876692691044,
+    0.5528605376621525,
+    0.0,
+    5272731.459190578,
+    -709263.8197999133,
+    3506230.462515483,
+    1.0
+  ],
+  "landmarks_enu": [
+    {
+      "id": "cfc_tower",
+      "name": "Tour CFC (Casablanca Finance City - Morphosis)",
+      "category": "skyscraper",
+      "height_m": 122.0,
+      "footprint_m": [
+        36.0,
+        36.0
+      ],
+      "wgs84": {
+        "lat": 33.56348,
+        "lon": -7.66118
+      },
+      "enu_base_m": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "enu_roof_m": [
+        0.0,
+        0.0,
+        122.0
+      ]
+    },
+    {
+      "id": "casa_business_tower_1",
+      "name": "Casa Business Towers - Tour Nord",
+      "category": "skyscraper",
+      "height_m": 88.0,
+      "footprint_m": [
+        32.0,
+        26.0
+      ],
+      "wgs84": {
+        "lat": 33.56465,
+        "lon": -7.66025
+      },
+      "enu_base_m": [
+        86.354,
+        129.771,
+        -0.002
+      ],
+      "enu_roof_m": [
+        86.354,
+        129.771,
+        87.998
+      ]
+    },
+    {
+      "id": "casa_business_tower_2",
+      "name": "Casa Business Towers - Tour Sud",
+      "category": "skyscraper",
+      "height_m": 82.0,
+      "footprint_m": [
+        32.0,
+        26.0
+      ],
+      "wgs84": {
+        "lat": 33.5641,
+        "lon": -7.65965
+      },
+      "enu_base_m": [
+        142.068,
+        68.769,
+        -0.002
+      ],
+      "enu_roof_m": [
+        142.068,
+        68.769,
+        81.998
+      ]
+    },
+    {
+      "id": "anfa_park_fountain",
+      "name": "Anfa Park - Esplanade & Fontaine",
+      "category": "park",
+      "height_m": 2.0,
+      "footprint_m": [
+        110.0,
+        90.0
+      ],
+      "wgs84": {
+        "lat": 33.56474,
+        "lon": -7.65775
+      },
+      "enu_base_m": [
+        318.489,
+        139.759,
+        -0.009
+      ],
+      "enu_roof_m": [
+        318.489,
+        139.759,
+        1.991
+      ]
+    },
+    {
+      "id": "cfc_bridge_esca",
+      "name": "Ilot ESCA / Place Financiere Tramway",
+      "category": "institutional",
+      "height_m": 30.0,
+      "footprint_m": [
+        54.0,
+        32.0
+      ],
+      "wgs84": {
+        "lat": 33.56245,
+        "lon": -7.6604
+      },
+      "enu_base_m": [
+        72.428,
+        -114.243,
+        -0.001
+      ],
+      "enu_roof_m": [
+        72.428,
+        -114.243,
+        29.999
+      ]
+    }
+  ],
+  "camera_presets": [
+    {
+      "id": "cfc_skyline",
+      "name": "Skyline Tour CFC depuis Anfa Park",
+      "position_enu": [
+        240.0,
+        120.0,
+        32.0
+      ],
+      "target_enu": [
+        0.0,
+        20.0,
+        58.0
+      ],
+      "fov": 46.0
+    },
+    {
+      "id": "place_financiere_walk",
+      "name": "Esplanade Place Financiere (Hauteur d'homme)",
+      "position_enu": [
+        75.0,
+        -90.0,
+        2.5
+      ],
+      "target_enu": [
+        0.0,
+        0.0,
+        38.0
+      ],
+      "fov": 58.0
+    },
+    {
+      "id": "anfa_park_orbit",
+      "name": "Survol Drone Anfa Park -> Tour CFC",
+      "position_enu": [
+        310.0,
+        190.0,
+        150.0
+      ],
+      "target_enu": [
+        20.0,
+        40.0,
+        35.0
+      ],
+      "fov": 45.0
+    }
+  ],
+  "building_count": 5
+}

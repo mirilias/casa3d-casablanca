@@ -1,0 +1,192 @@
+{
+  "zone_id": "casa_anfa_cfc",
+  "name": "Casa Anfa / CFC -> Boulevard de l'Aeropostale & Anfa Park",
+  "district": "Casa Anfa / Casablanca Finance City",
+  "description": "Troncon pilote futuriste de ~550m autour de la Tour CFC, de la Place Financiere, du Boulevard de l'Aeropostale et d'Anfa Park. Meilleur taux de reussite technique en 3DGS grace a l'abondance de drones 4K HDR et d'avenues tres larges.",
+  "origin_wgs84": {
+    "lat": 33.56348,
+    "lon": -7.66118,
+    "alt": 49.0,
+    "label": "Tour CFC / Place Financiere (Casa Anfa)"
+  },
+  "bbox_wgs84": {
+    "south": 33.5595,
+    "west": -7.6660,
+    "north": 33.5682,
+    "east": -7.6545
+  },
+  "corridor_length_m": 550,
+  "corridor_width_m": 160,
+  "landmarks": [
+    {
+      "id": "cfc_tower",
+      "name": "Tour CFC (Casablanca Finance City - Morphosis)",
+      "lat": 33.56348,
+      "lon": -7.66118,
+      "height_m": 122.0,
+      "footprint_m": [36.0, 36.0],
+      "category": "skyscraper"
+    },
+    {
+      "id": "casa_business_tower_1",
+      "name": "Casa Business Towers - Tour Nord",
+      "lat": 33.56465,
+      "lon": -7.66025,
+      "height_m": 88.0,
+      "footprint_m": [32.0, 26.0],
+      "category": "skyscraper"
+    },
+    {
+      "id": "casa_business_tower_2",
+      "name": "Casa Business Towers - Tour Sud",
+      "lat": 33.56410,
+      "lon": -7.65965,
+      "height_m": 82.0,
+      "footprint_m": [32.0, 26.0],
+      "category": "skyscraper"
+    },
+    {
+      "id": "anfa_park_fountain",
+      "name": "Anfa Park - Esplanade & Fontaine",
+      "lat": 33.56474,
+      "lon": -7.65775,
+      "height_m": 2.0,
+      "footprint_m": [110.0, 90.0],
+      "category": "park"
+    },
+    {
+      "id": "cfc_bridge_esca",
+      "name": "Ilot ESCA / Place Financiere Tramway",
+      "lat": 33.56245,
+      "lon": -7.66040,
+      "height_m": 30.0,
+      "footprint_m": [54.0, 32.0],
+      "category": "institutional"
+    }
+  ],
+  "youtube_sources": [
+    {
+      "id": "yt_cfc_drone_2025",
+      "title": "[4K] Morocco, Casablanca Finance City by drone",
+      "url": "https://www.youtube.com/watch?v=e2GlFkXXXfw",
+      "modality": "drone",
+      "camera_group": "cam_drone_cfc_2025",
+      "resolution": "4K Drone",
+      "segments": ["00:00:10-00:05:30"],
+      "fps_extract": 2.0,
+      "weight": 1.3,
+      "notes": "Orbites drones ultra-propres autour de la Tour CFC, Place Financiere et Anfa Park."
+    },
+    {
+      "id": "yt_cfc_drone_2026_ar",
+      "title": "Casablanca 2026 Aerial Drone 4K & CFC Day Drive",
+      "url": "https://www.youtube.com/watch?v=p9LMq0ZPG0Q",
+      "modality": "drone",
+      "camera_group": "cam_drone_cfc_2026",
+      "resolution": "4K Drone",
+      "segments": ["00:00:20-00:06:00"],
+      "fps_extract": 2.0,
+      "weight": 1.3,
+      "notes": "Survol tres recent (aout 2026) refletant l'etat acheve des nouvelles tours CFC."
+    },
+    {
+      "id": "yt_cfc_walk_2025",
+      "title": "Casa Anfa Finance City - Morocco in 4K Walking Tour",
+      "url": "https://www.youtube.com/watch?v=pncyl1mVjNk",
+      "modality": "walking",
+      "camera_group": "cam_walk_cfc_2025",
+      "resolution": "4K",
+      "segments": ["00:00:30-00:12:00"],
+      "fps_extract": 2.0,
+      "weight": 1.0,
+      "notes": "Balade pietonne fluide au pied de la Tour CFC, esplanade tramway et Anfa Park."
+    },
+    {
+      "id": "yt_anfa_walk_1001",
+      "title": "Casablanca, Morocco Walking Tour - Anfa District - 4K 60FPS HDR",
+      "url": "https://www.youtube.com/watch?v=_njqn41GoPE",
+      "modality": "walking",
+      "camera_group": "cam_walk_anfa_hdr",
+      "resolution": "4K60 HDR",
+      "segments": ["00:01:00-00:10:00"],
+      "fps_extract": 2.0,
+      "weight": 1.0,
+      "notes": "Capture HDR tres stable du secteur Anfa."
+    },
+    {
+      "id": "yt_maarif_anfa_2025",
+      "title": "Casablanca, MOROCCO Walking Tour - 4K (PART 1 : Maarif & Casa Anfa Zone)",
+      "url": "https://www.youtube.com/watch?v=YjnI3hOTaBU",
+      "modality": "walking",
+      "camera_group": "cam_walk_maarif_anfa",
+      "resolution": "4K",
+      "segments": ["00:05:00-00:15:00"],
+      "fps_extract": 1.5,
+      "weight": 0.95,
+      "notes": "Couvre la transition vers Casa Anfa Zone."
+    },
+    {
+      "id": "yt_twin_to_cfc_bike",
+      "title": "A Tour from Twin Center to Casablanca Finance City | From Maarif to Anfa",
+      "url": "https://www.youtube.com/watch?v=vOSu8lQemtc",
+      "modality": "cycling",
+      "camera_group": "cam_bike_cfc_2026",
+      "resolution": "4K",
+      "segments": ["00:04:30-00:11:00"],
+      "fps_extract": 2.0,
+      "weight": 0.95,
+      "notes": "Parcours tres recent (decembre 2026) a travers Place Financiere et Bd de l'Aeropostale."
+    }
+  ],
+  "pipeline": {
+    "target_max_frames": 2000,
+    "min_sharpness_laplacian": 60.0,
+    "dynamic_mask_prompts": [
+      "car",
+      "bus",
+      "truck",
+      "tram",
+      "motorcycle",
+      "person",
+      "pedestrian",
+      "construction crane",
+      "windshield",
+      "sky"
+    ],
+    "mask_dilation_px": 12,
+    "sfm_backend": "glomap",
+    "pose_init_model": "vggt",
+    "gsplat_strategy": "mcmc",
+    "gsplat_max_splats": 4000000,
+    "gsplat_steps": 30000,
+    "enable_3dgut": true,
+    "enable_ppisp": true,
+    "enable_depth_loss": true,
+    "difix_passes": 2,
+    "difix_model": "nvidia/difix_ref",
+    "export_formats": ["ply", "spz", "compressed_ply", "3dtiles"]
+  },
+  "camera_presets": [
+    {
+      "id": "cfc_skyline",
+      "name": "Skyline Tour CFC depuis Anfa Park",
+      "position_enu": [240.0, 120.0, 32.0],
+      "target_enu": [0.0, 20.0, 58.0],
+      "fov": 46
+    },
+    {
+      "id": "place_financiere_walk",
+      "name": "Esplanade Place Financiere (Hauteur d'homme)",
+      "position_enu": [75.0, -90.0, 2.5],
+      "target_enu": [0.0, 0.0, 38.0],
+      "fov": 58
+    },
+    {
+      "id": "anfa_park_orbit",
+      "name": "Survol Drone Anfa Park -> Tour CFC",
+      "position_enu": [310.0, 190.0, 150.0],
+      "target_enu": [20.0, 40.0, 35.0],
+      "fov": 45
+    }
+  ]
+}

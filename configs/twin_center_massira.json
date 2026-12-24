@@ -1,0 +1,235 @@
+{
+  "zone_id": "twin_center_massira",
+  "name": "Twin Center -> Boulevard Al Massira Al Khadra (Maarif Hero)",
+  "district": "Maarif / Frontiere Anfa, Casablanca",
+  "description": "Troncon pilote iconique de ~450m partant du carrefour Twin Center / Bd Mohammed Zerktouni et descendant le Boulevard Al Massira Al Khadra (avec amorce vers Bd d'Anfa). Maximum d'effet WoW et plus forte densite de walking tours 4K HDR sur YouTube.",
+  "origin_wgs84": {
+    "lat": 33.58658,
+    "lon": -7.63221,
+    "alt": 52.0,
+    "label": "Carrefour Twin Center (Zerktouni x Massira Al Khadra)"
+  },
+  "bbox_wgs84": {
+    "south": 33.5828,
+    "west": -7.6372,
+    "north": 33.5902,
+    "east": -7.6288
+  },
+  "corridor_length_m": 450,
+  "corridor_width_m": 90,
+  "landmarks": [
+    {
+      "id": "twin_center_west",
+      "name": "Twin Center - Tour Ouest (Kenzi Tower)",
+      "lat": 33.58672,
+      "lon": -7.63238,
+      "height_m": 115.0,
+      "footprint_m": [28.0, 28.0],
+      "category": "skyscraper"
+    },
+    {
+      "id": "twin_center_east",
+      "name": "Twin Center - Tour Est (Bureaux)",
+      "lat": 33.58644,
+      "lon": -7.63195,
+      "height_m": 115.0,
+      "footprint_m": [28.0, 28.0],
+      "category": "skyscraper"
+    },
+    {
+      "id": "twin_podium",
+      "name": "Twin Center - Podium Commercial",
+      "lat": 33.58658,
+      "lon": -7.63216,
+      "height_m": 16.0,
+      "footprint_m": [72.0, 48.0],
+      "category": "commercial"
+    },
+    {
+      "id": "zara_maarif",
+      "name": "Ilot Zara / Massira Al Khadra Nord",
+      "lat": 33.58525,
+      "lon": -7.63375,
+      "height_m": 22.0,
+      "footprint_m": [42.0, 22.0],
+      "category": "retail"
+    },
+    {
+      "id": "massira_south_block",
+      "name": "Ilot Cafes & Boutiques Massira Sud",
+      "lat": 33.58445,
+      "lon": -7.63455,
+      "height_m": 24.0,
+      "footprint_m": [46.0, 22.0],
+      "category": "retail"
+    },
+    {
+      "id": "zerktouni_anfa_corner",
+      "name": "Carrefour Bd Zerktouni x Bd d'Anfa",
+      "lat": 33.58915,
+      "lon": -7.63345,
+      "height_m": 32.0,
+      "footprint_m": [38.0, 26.0],
+      "category": "mixed_use"
+    }
+  ],
+  "youtube_sources": [
+    {
+      "id": "yt_maarif_walk_1001_a",
+      "title": "Casablanca, Morocco Walking Tour - Maarif - 4K 60FPS HDR",
+      "url": "https://www.youtube.com/watch?v=pd9WmNb9Gos",
+      "modality": "walking",
+      "camera_group": "cam_osmo_walk_1",
+      "resolution": "4K60 HDR",
+      "segments": ["00:01:00-00:08:00"],
+      "fps_extract": 2.0,
+      "weight": 1.0,
+      "notes": "Marche fluide 4K60 HDR sur les trottoirs du Maarif / Twin Center -> Massira. Excellent pour la nettete des vitrines et facades basses."
+    },
+    {
+      "id": "yt_maarif_walk_1001_b",
+      "title": "Casablanca, Morocco Walking Tour - Maarif District - 4K 60FPS HDR",
+      "url": "https://www.youtube.com/watch?v=_eqLEavcGsI",
+      "modality": "walking",
+      "camera_group": "cam_osmo_walk_2",
+      "resolution": "4K60 HDR",
+      "segments": ["00:00:30-00:07:30"],
+      "fps_extract": 2.0,
+      "weight": 1.0,
+      "notes": "Couverture complementaire des deux cotes du boulevard pour reduire les angles morts."
+    },
+    {
+      "id": "yt_tawada_maarif_2025",
+      "title": "CASABLANCA City walking tour - Casablanca Morocco 4K UHD (Twin Center / Maarif)",
+      "url": "https://www.youtube.com/watch?v=O9wDurQs6uo",
+      "modality": "walking",
+      "camera_group": "cam_tawada_walk_1",
+      "resolution": "4K UHD",
+      "segments": ["00:02:00-00:10:00"],
+      "fps_extract": 1.5,
+      "weight": 0.9,
+      "notes": "Vues pietonnes recentes (fin 2025) autour du Twin Center et de Zerktouni."
+    },
+    {
+      "id": "yt_zerktouni_walk_2026",
+      "title": "Casablanca Walking Tour: FROM ZERKTOUNI TO Bourgogne Streets | 4K POV",
+      "url": "https://www.youtube.com/watch?v=SLmu-CACVEE",
+      "modality": "walking",
+      "camera_group": "cam_pov_zerktouni_2026",
+      "resolution": "4K POV",
+      "segments": ["00:00:15-00:05:30"],
+      "fps_extract": 2.0,
+      "weight": 0.95,
+      "notes": "Capture tres recente (decembre 2026) couvrant le troncon Zerktouni vers le nord."
+    },
+    {
+      "id": "yt_anfa_drive_2026",
+      "title": "Casablanca Vol 13 - Boulevard Hassan II & Boulevard Anfa 4K Driving Tour",
+      "url": "https://www.youtube.com/watch?v=xUShWvmnz6w",
+      "modality": "driving",
+      "camera_group": "cam_dash_anfa_2026",
+      "resolution": "4K",
+      "segments": ["00:04:00-00:09:00"],
+      "fps_extract": 1.5,
+      "weight": 0.7,
+      "notes": "Relie l'amorce Bd d'Anfa / Zerktouni. Activer le masque pare-brise + 3DGUT."
+    },
+    {
+      "id": "yt_twin_to_cfc_2026",
+      "title": "A Tour from Twin Center to Casablanca Finance City | From Maarif to Anfa",
+      "url": "https://www.youtube.com/watch?v=vOSu8lQemtc",
+      "modality": "cycling",
+      "camera_group": "cam_bike_corridor_2026",
+      "resolution": "4K",
+      "segments": ["00:00:00-00:04:30"],
+      "fps_extract": 2.0,
+      "weight": 0.9,
+      "notes": "Camera libre sans pare-brise reliant Twin Center (Maarif) vers Anfa/CFC."
+    },
+    {
+      "id": "yt_casa_drone_2025",
+      "title": "Casablanca Morocco 2025 in 4K Drone Footage",
+      "url": "https://www.youtube.com/watch?v=8i2IdONPNH4",
+      "modality": "drone",
+      "camera_group": "cam_drone_casa_1",
+      "resolution": "4K Drone",
+      "segments": ["00:00:30-00:04:00"],
+      "fps_extract": 1.5,
+      "weight": 1.25,
+      "notes": "Plans aeriens pour fermer les toits du Twin Center et la geometrie haute des facades (fusion Aerial-to-Street)."
+    },
+    {
+      "id": "yt_casa_drone_hdr_2025",
+      "title": "Casablanca, Morocco in 4K HDR ULTRA HD 60 FPS Dolby Vision Drone",
+      "url": "https://www.youtube.com/watch?v=jzdY46nM_2Q",
+      "modality": "drone",
+      "camera_group": "cam_drone_casa_2",
+      "resolution": "4K60 HDR Drone",
+      "segments": ["00:01:00-00:05:00"],
+      "fps_extract": 1.5,
+      "weight": 1.25,
+      "notes": "Plans aeriens 60fps HDR pour la parallaxe multi-altitudes."
+    }
+  ],
+  "pipeline": {
+    "target_max_frames": 1800,
+    "min_sharpness_laplacian": 65.0,
+    "dynamic_mask_prompts": [
+      "car",
+      "bus",
+      "truck",
+      "motorcycle",
+      "scooter",
+      "bicycle",
+      "person",
+      "pedestrian",
+      "windshield",
+      "car hood",
+      "dashboard",
+      "watermark",
+      "sky"
+    ],
+    "mask_dilation_px": 14,
+    "sfm_backend": "glomap",
+    "pose_init_model": "vggt",
+    "gsplat_strategy": "mcmc",
+    "gsplat_max_splats": 3500000,
+    "gsplat_steps": 30000,
+    "enable_3dgut": true,
+    "enable_ppisp": true,
+    "enable_depth_loss": true,
+    "difix_passes": 2,
+    "difix_model": "nvidia/difix_ref",
+    "export_formats": ["ply", "spz", "compressed_ply", "3dtiles"]
+  },
+  "camera_presets": [
+    {
+      "id": "twin_hero",
+      "name": "Twin Center Hero (Carrefour Zerktouni)",
+      "position_enu": [-55.0, -75.0, 24.0],
+      "target_enu": [0.0, 0.0, 52.0],
+      "fov": 48
+    },
+    {
+      "id": "massira_walk",
+      "name": "Balade Pietonne Bd Al Massira Al Khadra",
+      "position_enu": [-160.0, -175.0, 3.2],
+      "target_enu": [-20.0, -25.0, 28.0],
+      "fov": 58
+    },
+    {
+      "id": "aerial_descent",
+      "name": "Descente Drone Maarif -> Twin Center",
+      "position_enu": [-210.0, -260.0, 145.0],
+      "target_enu": [0.0, 10.0, 35.0],
+      "fov": 45
+    },
+    {
+      "id": "anfa_bridge",
+      "name": "Perspective vers Boulevard d'Anfa",
+      "position_enu": [35.0, 165.0, 18.0],
+      "target_enu": [-80.0, 240.0, 14.0],
+      "fov": 52
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+name: Casa3D CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Pillow for image sharpness tests
+        run: pip install pillow
+      - name: Run unit tests
+        run: PYTHONPATH=. python3 -m unittest discover -s tests -v
+      - name: Validate Web 3DGS Viewer syntax
+        run: node --check viewer/viewer.js
+      - name: Smoke test CLI dry-run (both Casablanca zones)
+        run: |
+          PYTHONPATH=. python3 -m casa3d.cli zones
+          PYTHONPATH=. python3 -m casa3d.cli run --zone twin_center_massira --offline
+          PYTHONPATH=. python3 -m casa3d.cli run --zone casa_anfa_cfc --offline

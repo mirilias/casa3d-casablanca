@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+dist/
+build/
+
+# Pipeline runtime artifacts & large media/splat binaries
+runs/
+*.mp4
+*.mkv
+*.webm
+*.ply
+*.spz
+*.sog
+*.ksplat
+*.ckpt
+*.pt
+*.pth
+
+# Keep lightweight generated viewer priors & manifests so the viewer boots out of the box
+!viewer/assets/**/scene_manifest.json
+!viewer/assets/**/massing_enu.obj
+!viewer/assets/**/geo_anchor.json
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/

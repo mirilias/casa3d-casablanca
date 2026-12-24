@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Casa3D — Visualiseur 3DGS Spark 2.0 (Casablanca Maarif &amp; Anfa)</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: rgba(12, 18, 32, 0.84);
+      --border: rgba(148, 163, 184, 0.2);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --gold: #f59e0b;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; }
+    #canvas-host { position: fixed; inset: 0; }
+    .hud {
+      position: fixed; top: 16px; left: 16px; width: 320px; max-height: calc(100vh - 32px);
+      overflow-y: auto; background: var(--panel); backdrop-filter: blur(14px);
+      border: 1px solid var(--border); border-radius: 14px; padding: 16px; z-index: 10;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .hud h1 { font-size: 16px; font-weight: 700; letter-spacing: -0.01em; margin-bottom: 4px; }
+    .hud p.sub { font-size: 12px; color: var(--muted); margin-bottom: 14px; line-height: 1.4; }
+    .section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 8px; display: block; }
+    select, button {
+      width: 100%; background: rgba(30, 41, 59, 0.85); color: var(--text);
+      border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
+      font-size: 12px; cursor: pointer; transition: 0.15s ease;
+    }
+    button:hover { border-color: var(--accent); background: rgba(56, 189, 248, 0.14); }
+    button.active { border-color: var(--accent); background: rgba(56, 189, 248, 0.24); color: #e0f2fe; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+    .preset-list { display: flex; flex-direction: column; gap: 6px; }
+    .preset-list button { text-align: left; }
+    .dropzone {
+      border: 1px dashed rgba(56, 189, 248, 0.5); border-radius: 10px; padding: 10px;
+      text-align: center; font-size: 12px; color: var(--muted); margin-top: 8px;
+      background: rgba(56, 189, 248, 0.05);
+    }
+    .dropzone.dragover { border-color: var(--gold); color: var(--text); background: rgba(245, 158, 11, 0.12); }
+    .telemetry {
+      position: fixed; bottom: 16px; right: 16px; background: var(--panel); backdrop-filter: blur(12px);
+      border: 1px solid var(--border); border-radius: 10px; padding: 10px 14px; font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, monospace; color: var(--muted); z-index: 10;
+    }
+    .telemetry strong { color: var(--text); }
+    .badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 600; background: rgba(56, 189, 248, 0.18); color: #7dd3fc; margin-bottom: 6px; }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.174.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.174.0/examples/jsm/",
+        "@sparkjsdev/spark": "https://sparkjs.dev/releases/spark/2.0.0/spark.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="canvas-host"></div>
+
+  <aside class="hud">
+    <span class="badge">SPARK 2.0 + OSM 3D METRIC</span>
+    <h1>Casa3D Viewer</h1>
+    <p class="sub">Exploration temps reel Gaussian Splatting (.spz / .ply) + contexte metrique Casablanca Maarif &amp; Anfa.</p>
+
+    <label class="label" for="zone-select">Boulevard / Zone</label>
+    <select id="zone-select">
+      <option value="twin_center_massira">Twin Center -> Bd Al Massira Al Khadra (Maarif)</option>
+      <option value="casa_anfa_cfc">Casa Anfa / CFC -> Anfa Park</option>
+    </select>
+
+    <div class="section">
+      <span class="label">Cameras Cinematiques</span>
+      <div id="preset-buttons" class="preset-list"></div>
+    </div>
+
+    <div class="section">
+      <span class="label">Atmosphere &amp; Lumiere</span>
+      <div class="grid-3">
+        <button data-mood="day" class="active">Jour Casa</button>
+        <button data-mood="golden">Golden Hr</button>
+        <button data-mood="night">Nuit</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <span class="label">Couches 3D</span>
+      <div class="grid-2">
+        <button id="toggle-osm" class="active">Maillage OSM</button>
+        <button id="toggle-wire">Wireframe</button>
+      </div>
+      <div id="dropzone" class="dropzone">
+        Glissez un fichier <strong>.spz</strong> ou <strong>.ply</strong> ici pour l'afficher en 3DGS temps reel
+      </div>
+    </div>
+  </aside>
+
+  <div class="telemetry" id="telemetry">
+    Statut: <strong id="status-text">Initialisation...</strong> | Mode: <strong id="mode-text">OSM 3D Prior</strong>
+  </div>
+
+  <script type="module" src="./viewer.js"></script>
+</body>
+</html>

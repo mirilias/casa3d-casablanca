@@ -1,0 +1,151 @@
+{
+  "zone_id": "twin_center_massira",
+  "name": "Twin Center -> Boulevard Al Massira Al Khadra (Maarif Hero)",
+  "district": "Maarif / Frontiere Anfa, Casablanca",
+  "origin_wgs84": {
+    "lat": 33.58658,
+    "lon": -7.63221,
+    "alt": 52.0,
+    "label": "Carrefour Twin Center (Zerktouni x Massira Al Khadra)"
+  },
+  "splat_url": "./assets/twin_center_massira/twin_center_massira.spz",
+  "fallback_ply_url": "./assets/twin_center_massira/twin_center_massira_clean.ply",
+  "osm_massing_obj_url": "./assets/twin_center_massira/massing_enu.obj",
+  "geo_anchor_url": "./assets/twin_center_massira/geo_anchor.json",
+  "camera_presets": [
+    {
+      "id": "twin_hero",
+      "name": "Twin Center Hero (Carrefour Zerktouni)",
+      "position_enu": [
+        -55.0,
+        -75.0,
+        24.0
+      ],
+      "target_enu": [
+        0.0,
+        0.0,
+        52.0
+      ],
+      "fov": 48.0
+    },
+    {
+      "id": "massira_walk",
+      "name": "Balade Pietonne Bd Al Massira Al Khadra",
+      "position_enu": [
+        -160.0,
+        -175.0,
+        3.2
+      ],
+      "target_enu": [
+        -20.0,
+        -25.0,
+        28.0
+      ],
+      "fov": 58.0
+    },
+    {
+      "id": "aerial_descent",
+      "name": "Descente Drone Maarif -> Twin Center",
+      "position_enu": [
+        -210.0,
+        -260.0,
+        145.0
+      ],
+      "target_enu": [
+        0.0,
+        10.0,
+        35.0
+      ],
+      "fov": 45.0
+    },
+    {
+      "id": "anfa_bridge",
+      "name": "Perspective vers Boulevard d'Anfa",
+      "position_enu": [
+        35.0,
+        165.0,
+        18.0
+      ],
+      "target_enu": [
+        -80.0,
+        240.0,
+        14.0
+      ],
+      "fov": 52.0
+    }
+  ],
+  "landmarks": [
+    {
+      "id": "twin_center_west",
+      "name": "Twin Center - Tour Ouest (Kenzi Tower)",
+      "lat": 33.58672,
+      "lon": -7.63238,
+      "height_m": 115.0,
+      "footprint_m": [
+        28.0,
+        28.0
+      ],
+      "category": "skyscraper"
+    },
+    {
+      "id": "twin_center_east",
+      "name": "Twin Center - Tour Est (Bureaux)",
+      "lat": 33.58644,
+      "lon": -7.63195,
+      "height_m": 115.0,
+      "footprint_m": [
+        28.0,
+        28.0
+      ],
+      "category": "skyscraper"
+    },
+    {
+      "id": "twin_podium",
+      "name": "Twin Center - Podium Commercial",
+      "lat": 33.58658,
+      "lon": -7.63216,
+      "height_m": 16.0,
+      "footprint_m": [
+        72.0,
+        48.0
+      ],
+      "category": "commercial"
+    },
+    {
+      "id": "zara_maarif",
+      "name": "Ilot Zara / Massira Al Khadra Nord",
+      "lat": 33.58525,
+      "lon": -7.63375,
+      "height_m": 22.0,
+      "footprint_m": [
+        42.0,
+        22.0
+      ],
+      "category": "retail"
+    },
+    {
+      "id": "massira_south_block",
+      "name": "Ilot Cafes & Boutiques Massira Sud",
+      "lat": 33.58445,
+      "lon": -7.63455,
+      "height_m": 24.0,
+      "footprint_m": [
+        46.0,
+        22.0
+      ],
+      "category": "retail"
+    },
+    {
+      "id": "zerktouni_anfa_corner",
+      "name": "Carrefour Bd Zerktouni x Bd d'Anfa",
+      "lat": 33.58915,
+      "lon": -7.63345,
+      "height_m": 32.0,
+      "footprint_m": [
+        38.0,
+        26.0
+      ],
+      "category": "mixed_use"
+    }
+  ]
+}
