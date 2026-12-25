@@ -982,6 +982,7 @@ class TestCasa3DPipeline(unittest.TestCase):
             self.assertIn("features=feat_h5,", bridge_src)
             self.assertIn('matches=work_dir / "matches_lightglue.h5"', bridge_src)
             self.assertIn("def _run_fast_lightglue_matching(", bridge_src)
+            self.assertIn("enable_cudnn_sdp(False)", bridge_src)
             self.assertIn("def _import_matches_fast(", bridge_src)
             self.assertIn("DatabaseTransaction", bridge_src)
             self.assertIn("casa3d_masks_filtered", bridge_src)

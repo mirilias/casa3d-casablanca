@@ -289,6 +289,12 @@ def _run_fast_lightglue_matching(
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     use_amp = device == "cuda"
+    if device == "cuda" and hasattr(torch.backends.cuda, "enable_cudnn_sdp"):
+        # cuDNN 9 SDPA on Hopper/Blackwell caches a ~5-15 MB execution plan per unique (M, N)
+        # masked keypoint length tuple, leaking >140 GB host RAM and stalling at ~3.5 pairs/s.
+        torch.backends.cuda.enable_cudnn_sdp(False)
+        torch.backends.cuda.enable_flash_sdp(True)
+        torch.backends.cuda.enable_mem_efficient_sdp(True)
     model_conf = match_conf.get("model", {})
     lg_features = str(model_conf.get("features", "aliked"))
     model = (
