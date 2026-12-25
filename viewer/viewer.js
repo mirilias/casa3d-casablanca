@@ -1,13 +1,13 @@
 /**
- * Casa3D Production Cinema Web Viewer — Three.js r180 + World Labs Spark 2.4
- * (.rad chunked paged LoD / .spz v4 / .sog / .ply) + Physical Casablanca Sky + Hybrid PBR Layers.
+ * Casa3D × Chajarati Cinema Web Viewer — Three.js r180 + World Labs Spark 2.4
+ * (.rad chunked paged LoD / .spz v3 / .sog / .ply) + Calibrated Casablanca Atlantic Sky
+ * + Interactive Chajarati Urban Forestry Layer + 3D Distance Ruler + Guided Mairie Tour.
  *
  * Canonical viewer coordinate frame: Three.js RUB Y-up (X = East, Y = Up, Z = -North, meters).
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
-import { Sky } from 'three/addons/objects/Sky.js';
 
 let SparkRenderer = null;
 let SplatMesh = null;
@@ -21,7 +21,12 @@ try {
   console.warn('Spark 2.4 module unavailable (offline mode?): OSM 3D massing & Sky still active.', err);
 }
 
+// DOM Elements
 const host = document.getElementById('canvas-host');
+const overlayLayer = document.getElementById('overlay-layer');
+const loadingCurtain = document.getElementById('loading-curtain');
+const loaderFill = document.getElementById('loader-fill');
+const loaderStatus = document.getElementById('loader-status');
 const hudPanel = document.getElementById('hud-panel');
 const restoreHudBtn = document.getElementById('restore-hud');
 const zoneSelect = document.getElementById('zone-select');
@@ -29,8 +34,20 @@ const presetContainer = document.getElementById('preset-buttons');
 const statusEl = document.getElementById('status-text');
 const modeEl = document.getElementById('mode-text');
 const compassEl = document.getElementById('compass-text');
+const splatBadgeEl = document.getElementById('splat-badge');
 const navHintEl = document.getElementById('nav-hint');
 const dropzone = document.getElementById('dropzone');
+const toastEl = document.getElementById('toast');
+
+const toggleSettingsBtn = document.getElementById('toggle-settings');
+const toggleChajaratiBtn = document.getElementById('toggle-chajarati');
+const toggleRulerBtn = document.getElementById('toggle-ruler');
+const toggleTourBtn = document.getElementById('toggle-tour');
+const chajaratiBar = document.getElementById('chajarati-bar');
+const treeCard = document.getElementById('tree-card');
+const tcClose = document.getElementById('tc-close');
+const tcReportBtn = document.getElementById('tc-report-btn');
+
 const toggleOsmBtn = document.getElementById('toggle-osm');
 const toggleWireBtn = document.getElementById('toggle-wire');
 const toggleDofBtn = document.getElementById('toggle-dof');
@@ -44,12 +61,36 @@ const toggleFullscreenBtn = document.getElementById('toggle-fullscreen');
 const toggleHudBtn = document.getElementById('toggle-hud');
 const fovSlider = document.getElementById('fov-slider');
 const fovValueEl = document.getElementById('fov-value');
+const toggleQualityBtn = document.getElementById('toggle-quality');
 const btnSnapshot = document.getElementById('btn-snapshot');
 const btnVr = document.getElementById('btn-vr');
 
 // Spark 2.4 performance best practice: antialias: false (MSAA hurts fill-rate on millions of splats)
-const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const renderer = new THREE.WebGLRenderer({
+  antialias: false,
+  powerPreference: 'high-performance',
+  preserveDrawingBuffer: true,
+});
+const glCtx = renderer.getContext();
+const dbgExt = glCtx ? glCtx.getExtension('WEBGL_debug_renderer_info') : null;
+const gpuRendererStr = dbgExt ? String(glCtx.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL) || '') : '';
+const isSoftwareWebGL = /swiftshader|llvmpipe|software|mesa offscreen/i.test(gpuRendererStr);
+const isMobileViewport = window.innerWidth < 768;
+const preferFastTier = isSoftwareWebGL || isMobileViewport;
+const urlParams = new URLSearchParams(window.location.search);
+const qualityParam = urlParams.get('quality');
+let activeQualityTier = qualityParam === 'ultra'
+  ? 'ultra'
+  : (qualityParam === 'fast' ? 'fast' : (preferFastTier ? 'fast' : 'ultra'));
+
+let renderBurstFrames = 4;
+let lastRenderTimeMs = 0;
+let lastCamSig = '';
+function requestRenderBurst(frames = 3) {
+  renderBurstFrames = Math.max(renderBurstFrames, isSoftwareWebGL ? Math.min(frames, 4) : frames);
+}
+
+renderer.setPixelRatio(isSoftwareWebGL ? 0.75 : Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 // Default NoToneMapping avoids double-tonemapping SDR-trained YouTube 3DGS splats; ACES toggleable in HUD
@@ -59,23 +100,25 @@ renderer.xr.enabled = true;
 host.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.2, 4500);
+const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.2, 4500);
 camera.rotation.order = 'YXZ';
 const controls = new OrbitControls(camera, renderer.domElement);
-controls.enableDamping = true;
-controls.dampingFactor = 0.06;
-controls.maxPolarAngle = Math.PI * 0.495;
-controls.autoRotateSpeed = 1.15;
+controls.enableDamping = !isSoftwareWebGL;
+controls.dampingFactor = 0.065;
+controls.maxPolarAngle = Math.PI * 0.78;
+controls.minDistance = 1.0;
+controls.maxDistance = 650.0;
+controls.autoRotateSpeed = 0.9;
+controls.addEventListener('change', () => requestRenderBurst(3));
 
 // Spark 2.4 REQUIREMENT: explicitly instantiate SparkRenderer and add it to the scene!
-// Sharp 360° default raises behindFoveate + lodSplatScale so 360° spins stay instantaneously crisp.
-let sharp360Enabled = true;
+let sharp360Enabled = !isSoftwareWebGL;
 let sparkRenderer = null;
 if (SparkRenderer) {
   sparkRenderer = new SparkRenderer({
     renderer,
     pagedExtSplats: true,
-    lodSplatScale: 2.0,
+    lodSplatScale: isSoftwareWebGL ? 1.0 : 2.0,
     behindFoveate: 0.65,
     blurAmount: 0.25,
     focalDistance: 0.0,
@@ -84,23 +127,107 @@ if (SparkRenderer) {
   scene.add(sparkRenderer);
 }
 
-// Physical Atlantic sky dome (Casablanca 33.586 deg N, -7.632 deg W)
-const sky = new Sky();
-sky.scale.setScalar(4500);
-scene.add(sky);
-const pmremGenerator = new THREE.PMREMGenerator(renderer);
-let currentSkyEnvMap = null;
-let currentSplatEnvMap = null;
+// Calibrated Casablanca Atlantic Sky Dome Shader (sRGB-safe under NoToneMapping — never blows out to white!)
+const skyUniforms = {
+  uZenith: { value: new THREE.Color('#1d5fc4') },
+  uMidSky: { value: new THREE.Color('#5ba4ea') },
+  uHorizon: { value: new THREE.Color('#d8ecfc') },
+  uGround: { value: new THREE.Color('#28313d') },
+  uSunDir: { value: new THREE.Vector3(0.45, 0.65, -0.61).normalize() },
+  uSunColor: { value: new THREE.Color('#fff5dc') },
+  uCloudOpacity: { value: 0.26 },
+  uTime: { value: 0.0 },
+};
 
-// Lighting rig (for OSM massing & hybrid PBR asphalt / glass overlays)
-const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x334155, 1.0);
+const skyDome = new THREE.Mesh(
+  new THREE.SphereGeometry(2600, 48, 32),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    depthWrite: false,
+    uniforms: skyUniforms,
+    vertexShader: /* glsl */ `
+      varying vec3 vWorldDir;
+      void main() {
+        vWorldDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uZenith;
+      uniform vec3 uMidSky;
+      uniform vec3 uHorizon;
+      uniform vec3 uGround;
+      uniform vec3 uSunDir;
+      uniform vec3 uSunColor;
+      uniform float uCloudOpacity;
+      uniform float uTime;
+      varying vec3 vWorldDir;
+
+      float hash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float noise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        float a = hash(i);
+        float b = hash(i + vec2(1.0, 0.0));
+        float c = hash(i + vec2(0.0, 1.0));
+        float d = hash(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+      }
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float amp = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += amp * noise(p);
+          p *= 2.05;
+          amp *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        vec3 dir = normalize(vWorldDir);
+        float h = dir.y;
+        vec3 col;
+        if (h >= 0.0) {
+          float t1 = smoothstep(0.0, 0.28, h);
+          float t2 = smoothstep(0.22, 0.88, h);
+          col = mix(uHorizon, uMidSky, t1);
+          col = mix(col, uZenith, t2);
+
+          // Soft procedural Atlantic cumulus wisps
+          if (uCloudOpacity > 0.01 && h > 0.03) {
+            vec2 uv = dir.xz / (h + 0.18) * 1.15 + vec2(uTime * 0.004, uTime * 0.0015);
+            float c = fbm(uv * 1.6);
+            float cloudMask = smoothstep(0.48, 0.80, c) * smoothstep(0.03, 0.24, h) * (1.0 - smoothstep(0.65, 0.96, h));
+            col = mix(col, mix(vec3(0.97, 0.98, 1.0), uSunColor, 0.2), cloudMask * uCloudOpacity);
+          }
+
+          // Soft atmospheric solar glow
+          float sunAmt = max(dot(dir, normalize(uSunDir)), 0.0);
+          col += uSunColor * (pow(sunAmt, 12.0) * 0.22 + pow(sunAmt, 180.0) * 0.55);
+        } else {
+          col = mix(uHorizon * 0.72, uGround, smoothstep(0.0, -0.35, h));
+        }
+        gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+      }
+    `,
+  })
+);
+scene.add(skyDome);
+
+// Lighting rig (for OSM massing, hybrid PBR overlays, and ruler markers)
+const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x334155, 1.1);
 const sunLight = new THREE.DirectionalLight(0xfff7ed, 2.0);
 sunLight.position.set(180, 260, 120);
 scene.add(hemiLight, sunLight);
 
 // Metric compass grid (auto-hidden once real 3DGS splat loads)
-const grid = new THREE.GridHelper(900, 90, 0x38bdf8, 0x1e293b);
+const grid = new THREE.GridHelper(600, 60, 0x38bdf8, 0x1e293b);
 grid.position.y = -0.05;
+grid.visible = false;
 scene.add(grid);
 
 // Viewer state
@@ -112,17 +239,37 @@ let currentManifest = null;
 let currentMoodKey = 'day';
 let navMode = 'orbit'; // 'orbit' | 'walk360'
 let autoPan360 = false;
+let guidedTourActive = false;
+let guidedTourClock = 0.0;
+let settingsOpen = false;
+let zenMode = false;
 let wireframeEnabled = false;
 let dofEnabled = false;
 let acesEnabled = false;
 let hazeEnabled = true;
 let hybridPbrEnabled = false;
 let flip180Enabled = false;
-let hudHidden = false;
 let animTargetPos = null;
 let animTargetLook = null;
+let loaderTimer = null;
 
-// 360° Walk / Free-Look state (full 0..360° yaw + -82°..+85° pitch, AZERTY ZQSD + QWERTY WASD + Arrows)
+// Chajarati interactive state
+let chajaratiEnabled = false;
+let chajaratiFilter = 'all';
+let selectedTreeId = null;
+const treePinElements = new Map();
+
+// 3D Distance Ruler state
+let rulerEnabled = false;
+let rulerPoints = [];
+let rulerGroup = new THREE.Group();
+rulerGroup.name = 'casa3d_ruler';
+scene.add(rulerGroup);
+let rulerLabelEl = null;
+const raycaster = new THREE.Raycaster();
+const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -1.2); // Y ≈ 1.2m boulevard surface
+
+// 360° Walk / Free-Look state
 let walkYaw = 0.0;
 let walkPitch = 0.0;
 let isDragging360 = false;
@@ -133,29 +280,41 @@ const _clock = new THREE.Clock();
 const _fwdVec = new THREE.Vector3();
 const _rightVec = new THREE.Vector3();
 const _lookEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+const _projVec = new THREE.Vector3();
 
-// Cancel camera preset flight immediately when the user grabs OrbitControls
+// Toast helper
+let toastTimer = null;
+function showToast(msg, durationMs = 2800) {
+  if (!toastEl) return;
+  toastEl.textContent = msg;
+  toastEl.classList.add('visible');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.remove('visible'), durationMs);
+}
+
+// Cancel camera flight & guided tour immediately when user interacts
 controls.addEventListener('start', () => {
   animTargetPos = null;
   animTargetLook = null;
+  if (guidedTourActive) setGuidedTour(false);
 });
 
 // Casablanca Atlantic atmospheric & lighting moods
 const MOODS = {
   day: {
-    elevationDeg: 46,
-    azimuthDeg: 152,
-    turbidity: 3.2,
-    rayleigh: 1.35,
-    mieCoefficient: 0.0045,
-    mieDirectionalG: 0.82,
-    fogColor: 0xcfe4f7,
-    hazeRgb: new THREE.Vector3(0.78, 0.87, 0.96),
-    hazeDensity: 0.00055,
+    zenith: '#1d5fc4',
+    midSky: '#5ca5eb',
+    horizon: '#d8ecfc',
+    ground: '#26303d',
+    sunDir: new THREE.Vector3(0.45, 0.65, -0.61),
+    sunColorHex: '#fff5dc',
+    cloudOpacity: 0.28,
+    hazeRgb: new THREE.Vector3(0.80, 0.89, 0.97),
+    hazeDensity: 0.00045,
     heightFalloff: 0.012,
-    hazeStrength: 0.42,
+    hazeStrength: 0.30,
     splatTint: new THREE.Color(1.0, 1.0, 1.0),
-    sunColor: 0xfffaf0,
+    sunLightColor: 0xfffaf0,
     sunIntensity: 2.1,
     hemiSky: 0xbae6fd,
     hemiGround: 0x334155,
@@ -163,39 +322,39 @@ const MOODS = {
     exposureAces: 1.02,
   },
   golden: {
-    elevationDeg: 6.5,
-    azimuthDeg: 262,
-    turbidity: 8.5,
-    rayleigh: 2.8,
-    mieCoefficient: 0.009,
-    mieDirectionalG: 0.90,
-    fogColor: 0xe8a878,
-    hazeRgb: new THREE.Vector3(0.92, 0.67, 0.46),
-    hazeDensity: 0.00105,
+    zenith: '#213468',
+    midSky: '#c46a56',
+    horizon: '#f7c17c',
+    ground: '#261b18',
+    sunDir: new THREE.Vector3(-0.78, 0.18, -0.59),
+    sunColorHex: '#ffb963',
+    cloudOpacity: 0.34,
+    hazeRgb: new THREE.Vector3(0.95, 0.72, 0.49),
+    hazeDensity: 0.00085,
     heightFalloff: 0.014,
-    hazeStrength: 0.52,
-    splatTint: new THREE.Color(1.08, 0.94, 0.80),
-    sunColor: 0xffa94d,
-    sunIntensity: 2.5,
+    hazeStrength: 0.42,
+    splatTint: new THREE.Color(1.07, 0.94, 0.81),
+    sunLightColor: 0xffa94d,
+    sunIntensity: 2.4,
     hemiSky: 0xfde68a,
     hemiGround: 0x2c1b18,
     exposureNoTm: 1.0,
-    exposureAces: 1.06,
+    exposureAces: 1.05,
   },
   night: {
-    elevationDeg: -3.5,
-    azimuthDeg: 275,
-    turbidity: 1.6,
-    rayleigh: 0.35,
-    mieCoefficient: 0.002,
-    mieDirectionalG: 0.72,
-    fogColor: 0x0b1326,
-    hazeRgb: new THREE.Vector3(0.06, 0.10, 0.21),
-    hazeDensity: 0.00135,
+    zenith: '#050a18',
+    midSky: '#0e1b38',
+    horizon: '#1e3052',
+    ground: '#050811',
+    sunDir: new THREE.Vector3(-0.5, 0.35, -0.78),
+    sunColorHex: '#93c5fd',
+    cloudOpacity: 0.08,
+    hazeRgb: new THREE.Vector3(0.06, 0.11, 0.22),
+    hazeDensity: 0.0011,
     heightFalloff: 0.010,
-    hazeStrength: 0.60,
-    splatTint: new THREE.Color(0.60, 0.70, 0.92),
-    sunColor: 0x60a5fa,
+    hazeStrength: 0.50,
+    splatTint: new THREE.Color(0.58, 0.68, 0.90),
+    sunLightColor: 0x60a5fa,
     sunIntensity: 0.65,
     hemiSky: 0x1e3a5f,
     hemiGround: 0x070b14,
@@ -256,7 +415,7 @@ function ensureDynoAtmosphereModifier() {
               ) {
                 float dist = length(s.center - camPos);
                 float hAtten = exp(-max(s.center.y, 0.0) * heightFalloff);
-                float fogAmt = clamp((1.0 - exp(-dist * hazeDensity)) * hAtten * hazeStrength, 0.0, 0.65);
+                float fogAmt = clamp((1.0 - exp(-dist * hazeDensity)) * hAtten * hazeStrength, 0.0, 0.55);
                 vec3 graded = clamp(s.rgba.rgb * moodTint, 0.0, 1.5);
                 s.rgba.rgb = mix(graded, hazeColor, fogAmt);
               }
@@ -299,11 +458,17 @@ function enuToThree([east, north, up]) {
   return new THREE.Vector3(east, up, -north);
 }
 
-function wgs84ApproxToEnu(lat, lon, origin) {
-  const latRad = THREE.MathUtils.degToRad(origin.lat);
-  const east = (lon - origin.lon) * 111320.0 * Math.cos(latRad);
-  const north = (lat - origin.lat) * 111320.0;
-  return [east, north, 0.0];
+function presetToThree(preset) {
+  if (Array.isArray(preset.position_rub) && Array.isArray(preset.target_rub)) {
+    return {
+      pos: new THREE.Vector3(...preset.position_rub),
+      tgt: new THREE.Vector3(...preset.target_rub),
+    };
+  }
+  return {
+    pos: enuToThree(preset.position_enu),
+    tgt: enuToThree(preset.target_enu),
+  };
 }
 
 function syncAtmosphereToSplat() {
@@ -315,7 +480,6 @@ function syncAtmosphereToSplat() {
     dynoState.heightFalloff.value = m.heightFalloff;
     dynoState.hazeStrength.value = hazeEnabled ? m.hazeStrength : 0.0;
     if (currentSplatMesh) {
-      // Keep base recolor neutral when dyno handles tint + haze
       currentSplatMesh.recolor.setRGB(1, 1, 1);
       if (typeof currentSplatMesh.updateVersion === 'function') {
         currentSplatMesh.updateVersion();
@@ -323,55 +487,6 @@ function syncAtmosphereToSplat() {
     }
   } else if (currentSplatMesh) {
     currentSplatMesh.recolor.copy(m.splatTint);
-  }
-}
-
-function updateSkyEnvMap() {
-  const skyScene = new THREE.Scene();
-  const skyClone = new Sky();
-  skyClone.scale.setScalar(1000);
-  const srcU = sky.material.uniforms;
-  const dstU = skyClone.material.uniforms;
-  dstU.turbidity.value = srcU.turbidity.value;
-  dstU.rayleigh.value = srcU.rayleigh.value;
-  dstU.mieCoefficient.value = srcU.mieCoefficient.value;
-  dstU.mieDirectionalG.value = srcU.mieDirectionalG.value;
-  dstU.sunPosition.value.copy(srcU.sunPosition.value);
-  skyScene.add(skyClone);
-
-  const prev = currentSkyEnvMap;
-  currentSkyEnvMap = pmremGenerator.fromScene(skyScene, 0.04).texture;
-  if (prev) prev.dispose();
-
-  if (!currentSplatEnvMap) {
-    applyEnvMapToHybrid(currentSkyEnvMap);
-  }
-}
-
-function applyEnvMapToHybrid(envMap) {
-  if (!currentHybridGroup || !envMap) return;
-  currentHybridGroup.traverse((child) => {
-    if (child.isMesh && child.material && 'envMap' in child.material) {
-      child.material.envMap = envMap;
-      child.material.needsUpdate = true;
-    }
-  });
-}
-
-async function refreshSplatEnvMap() {
-  if (!sparkRenderer || !currentSplatMesh || typeof sparkRenderer.renderEnvMap !== 'function') {
-    return;
-  }
-  try {
-    const prev = currentSplatEnvMap;
-    currentSplatEnvMap = await sparkRenderer.renderEnvMap({
-      scene,
-      worldCenter: new THREE.Vector3(0, 35, 0),
-    });
-    if (prev && prev !== currentSplatEnvMap) prev.dispose();
-    applyEnvMapToHybrid(currentSplatEnvMap);
-  } catch (err) {
-    console.warn('Spark renderEnvMap skipped (fallback to sky PMREM):', err);
   }
 }
 
@@ -390,53 +505,22 @@ function applyMood(moodKey) {
   currentMoodKey = MOODS[moodKey] ? moodKey : 'day';
   const m = MOODS[currentMoodKey];
 
-  const phi = THREE.MathUtils.degToRad(90 - m.elevationDeg);
-  const theta = THREE.MathUtils.degToRad(m.azimuthDeg);
-  const sunVec = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);
+  skyUniforms.uZenith.value.set(m.zenith);
+  skyUniforms.uMidSky.value.set(m.midSky);
+  skyUniforms.uHorizon.value.set(m.horizon);
+  skyUniforms.uGround.value.set(m.ground);
+  skyUniforms.uSunDir.value.copy(m.sunDir).normalize();
+  skyUniforms.uSunColor.value.set(m.sunColorHex);
+  skyUniforms.uCloudOpacity.value = m.cloudOpacity;
 
-  const u = sky.material.uniforms;
-  u.turbidity.value = m.turbidity;
-  u.rayleigh.value = m.rayleigh;
-  u.mieCoefficient.value = m.mieCoefficient;
-  u.mieDirectionalG.value = m.mieDirectionalG;
-  u.sunPosition.value.copy(sunVec);
-
-  scene.background = currentMoodKey === 'night' ? new THREE.Color(0x060a16) : null;
-  scene.fog = hazeEnabled ? new THREE.FogExp2(m.fogColor, m.hazeDensity) : null;
-
-  sunLight.color.setHex(m.sunColor);
+  sunLight.color.setHex(m.sunLightColor);
   sunLight.intensity = m.sunIntensity;
-  sunLight.position.copy(sunVec).multiplyScalar(320);
+  sunLight.position.copy(m.sunDir).multiplyScalar(320);
   hemiLight.color.setHex(m.hemiSky);
   hemiLight.groundColor.setHex(m.hemiGround);
 
   applyToneMapping();
-  updateSkyEnvMap();
   syncAtmosphereToSplat();
-}
-
-function createAsphaltMicroRoughnessTexture() {
-  const size = 256;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d');
-  const img = ctx.createImageData(size, size);
-  let seed = 1337;
-  for (let i = 0; i < img.data.length; i += 4) {
-    seed = (seed * 16807) % 2147483647;
-    const grain = 155 + (seed % 85);
-    img.data[i] = grain;
-    img.data[i + 1] = grain;
-    img.data[i + 2] = grain;
-    img.data[i + 3] = 255;
-  }
-  ctx.putImageData(img, 0, 0);
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(36, 36);
-  return tex;
 }
 
 function disposeHybridGroup() {
@@ -445,10 +529,7 @@ function disposeHybridGroup() {
   currentHybridGroup.traverse((child) => {
     if (child.isMesh) {
       child.geometry?.dispose();
-      if (child.material) {
-        child.material.roughnessMap?.dispose();
-        child.material.dispose();
-      }
+      child.material?.dispose();
     }
   });
   currentHybridGroup = null;
@@ -458,61 +539,21 @@ function buildHybridPbrOverlays(manifest) {
   disposeHybridGroup();
   const group = new THREE.Group();
   group.name = 'casa_hybrid_pbr_overlays';
-
-  // 1. Subtle PBR micro-roughness road specular plane along the corridor (enhances masked-car asphalt)
   const lengthM = Math.max(manifest.corridor_length_m || 450, 250);
   const widthM = Math.max(manifest.corridor_width_m || 90, 45);
-  const roughTex = createAsphaltMicroRoughnessTexture();
-  const roadGeo = new THREE.PlaneGeometry(lengthM * 1.15, widthM * 0.9);
+  const roadGeo = new THREE.PlaneGeometry(widthM * 0.65, lengthM * 1.15);
   const roadMat = new THREE.MeshStandardMaterial({
     color: 0x1e2430,
-    roughness: 0.42,
-    roughnessMap: roughTex,
-    metalness: 0.12,
-    envMap: currentSplatEnvMap || currentSkyEnvMap,
-    envMapIntensity: 0.85,
+    roughness: 0.45,
+    metalness: 0.14,
     transparent: true,
-    opacity: 0.16,
+    opacity: 0.14,
     depthWrite: false,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
   });
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
   roadMesh.rotation.x = -Math.PI / 2;
-  // Align roughly along Bd Al Massira NE-SW corridor bearing (~44 deg)
-  roadMesh.rotation.z = THREE.MathUtils.degToRad(44);
-  roadMesh.position.set(0, 0.04, 0);
+  roadMesh.position.set(14, 0.2, 0);
   group.add(roadMesh);
-
-  // 2. Subtle Fresnel curtain-wall glass reflection shells on hero skyscrapers (Twin Center / Tour CFC)
-  const origin = manifest.origin_wgs84;
-  (manifest.landmarks || []).forEach((lm) => {
-    if (lm.category !== 'skyscraper' || !origin) return;
-    const [e, n] = wgs84ApproxToEnu(lm.lat, lm.lon, origin);
-    const w = (lm.footprint_m?.[0] || 28) + 0.35;
-    const d = (lm.footprint_m?.[1] || 28) + 0.35;
-    const h = lm.height_m || 115;
-    const glassGeo = new THREE.BoxGeometry(w, h, d);
-    const glassMat = new THREE.MeshPhysicalMaterial({
-      color: 0xdbeafe,
-      metalness: 0.18,
-      roughness: 0.06,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      reflectivity: 1.0,
-      envMap: currentSplatEnvMap || currentSkyEnvMap,
-      envMapIntensity: 1.35,
-      transparent: true,
-      opacity: 0.18,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-    });
-    const shell = new THREE.Mesh(glassGeo, glassMat);
-    shell.position.set(e, h * 0.5, -n);
-    group.add(shell);
-  });
-
   group.visible = hybridPbrEnabled;
   currentHybridGroup = group;
   scene.add(currentHybridGroup);
@@ -530,11 +571,6 @@ function disposeCurrentSplat() {
     URL.revokeObjectURL(currentBlobUrl);
     currentBlobUrl = null;
   }
-  if (currentSplatEnvMap) {
-    currentSplatEnvMap.dispose();
-    currentSplatEnvMap = null;
-    applyEnvMapToHybrid(currentSkyEnvMap);
-  }
 }
 
 function setOsmAndGridVisibility(visible) {
@@ -544,7 +580,7 @@ function setOsmAndGridVisibility(visible) {
 }
 
 function setFov(deg) {
-  const clamped = THREE.MathUtils.clamp(Number(deg) || 54, 32, 82);
+  const clamped = THREE.MathUtils.clamp(Number(deg) || 52, 32, 82);
   camera.fov = clamped;
   camera.updateProjectionMatrix();
   if (fovSlider) fovSlider.value = String(Math.round(clamped));
@@ -570,6 +606,7 @@ function setNavMode(mode) {
   navMode = next;
   animTargetPos = null;
   animTargetLook = null;
+  if (guidedTourActive) setGuidedTour(false);
 
   document.querySelectorAll('[data-nav]').forEach((b) => {
     b.classList.toggle('active', b.dataset.nav === navMode);
@@ -578,41 +615,57 @@ function setNavMode(mode) {
   if (navMode === 'walk360') {
     controls.enabled = false;
     controls.autoRotate = false;
-    // Sync current camera look direction into YXZ yaw/pitch with zero visual jump
     _lookEuler.setFromQuaternion(camera.quaternion, 'YXZ');
     walkYaw = _lookEuler.y;
     walkPitch = THREE.MathUtils.clamp(_lookEuler.x, THREE.MathUtils.degToRad(-82), THREE.MathUtils.degToRad(85));
-    // Drop to eye-level street walk (1.75m) if currently high in orbit
-    if (camera.position.y > 12.0) {
-      camera.position.y = 1.75;
-    }
+    if (camera.position.y > 14.0) camera.position.y = 2.6;
     if (navHintEl) {
-      navHintEl.textContent = '360° Pieton actif: glisser pour regarder a 360° (+85° tours), ZQSD/WASD/Fleches marcher, E/A monter/descendre, Shift courir.';
+      navHintEl.textContent = '360° Piéton : glisser pour regarder à 360°, ZQSD/WASD/Flèches marcher, E/C monter/descendre, Shift accélérer.';
     }
-    statusEl.textContent = 'Mode 360° Pieton (1.75m)';
+    showToast('Mode 360° Piéton — glissez pour regarder, ZQSD/Flèches pour marcher');
   } else {
     isDragging360 = false;
     camera.getWorldDirection(_fwdVec);
-    controls.target.copy(camera.position).addScaledVector(_fwdVec, 28.0);
+    controls.target.copy(camera.position).addScaledVector(_fwdVec, 32.0);
     controls.enabled = true;
     controls.autoRotate = autoPan360;
     if (navHintEl) {
-      navHintEl.textContent = 'Orbite: clic gauche tourner, droit deplacer, molette zoom. Mode 360° Pieton: glisser 360° + ZQSD/WASD/Fleches (Shift accelerer).';
+      navHintEl.textContent = 'Orbite : clic gauche tourner, droit déplacer, molette zoom.';
     }
-    statusEl.textContent = 'Mode Orbite 3D';
   }
 }
 
-function setHudHidden(hidden) {
-  hudHidden = Boolean(hidden);
-  if (hudPanel) hudPanel.classList.toggle('hidden', hudHidden);
-  if (restoreHudBtn) restoreHudBtn.classList.toggle('visible', hudHidden);
+function setGuidedTour(active) {
+  guidedTourActive = Boolean(active);
+  if (toggleTourBtn) {
+    toggleTourBtn.classList.toggle('active', guidedTourActive);
+    toggleTourBtn.textContent = guidedTourActive ? '⏸ Stop Visite' : '▶ Visite Auto';
+  }
+  if (guidedTourActive) {
+    if (navMode === 'walk360') setNavMode('orbit');
+    guidedTourClock = 0.0;
+    animTargetPos = null;
+    animTargetLook = null;
+    showToast('Visite guidée cinématique activée — cliquez ou glissez pour reprendre la main');
+  }
+}
+
+function setZenMode(hidden) {
+  zenMode = Boolean(hidden);
+  document.body.classList.toggle('zen-ui', zenMode);
+  if (zenMode && hudPanel) hudPanel.classList.add('hidden');
+  if (restoreHudBtn) restoreHudBtn.classList.toggle('visible', zenMode);
+}
+
+function setSettingsOpen(open) {
+  settingsOpen = Boolean(open);
+  if (hudPanel) hudPanel.classList.toggle('hidden', !settingsOpen);
+  if (toggleSettingsBtn) toggleSettingsBtn.classList.toggle('active', settingsOpen);
 }
 
 function updateCompassTelemetry() {
   if (!compassEl) return;
   camera.getWorldDirection(_fwdVec);
-  // In Three.js RUB (+X = East, +Y = Up, -Z = North), compass azimuth clockwise from North = atan2(x, -z)
   let deg = Math.round(THREE.MathUtils.radToDeg(Math.atan2(_fwdVec.x, -_fwdVec.z)));
   if (deg < 0) deg += 360;
   const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'];
@@ -621,159 +674,412 @@ function updateCompassTelemetry() {
   compassEl.textContent = `Cap ${String(deg).padStart(3, '0')}° ${card} · Alt ${alt}m · FOV ${Math.round(camera.fov)}°`;
 }
 
-function flyToPreset(preset) {
-  const pos = enuToThree(preset.position_enu);
-  const tgt = enuToThree(preset.target_enu);
-  if (navMode === 'walk360') {
+function highlightActivePreset(presetId) {
+  presetContainer.querySelectorAll('button').forEach((b) => {
+    b.classList.toggle('active', b.dataset.presetId === presetId);
+  });
+}
+
+function flyToPreset(preset, { immediate = false } = {}) {
+  const { pos, tgt } = presetToThree(preset);
+  if (guidedTourActive) setGuidedTour(false);
+  highlightActivePreset(preset.id);
+
+  if (navMode === 'walk360' || immediate || isSoftwareWebGL) {
     camera.position.copy(pos);
     camera.lookAt(tgt);
+    controls.target.copy(tgt);
+    controls.update();
     _lookEuler.setFromQuaternion(camera.quaternion, 'YXZ');
     walkYaw = _lookEuler.y;
     walkPitch = THREE.MathUtils.clamp(_lookEuler.x, THREE.MathUtils.degToRad(-82), THREE.MathUtils.degToRad(85));
+    animTargetPos = null;
+    animTargetLook = null;
   } else {
     animTargetPos = pos;
     animTargetLook = tgt;
   }
-  setFov(preset.fov || 54);
+  setFov(preset.fov || 52);
+  requestRenderBurst(4);
 }
 
-function mountSplatMesh({ url, label, paged = false }) {
+// ============================================================
+// Chajarati 3D Interactive Urban Forestry Layer
+// ============================================================
+function clearTreePins() {
+  treePinElements.forEach((el) => el.remove());
+  treePinElements.clear();
+}
+
+function openTreeCard(tree) {
+  selectedTreeId = tree.id;
+  treePinElements.forEach((el, id) => el.classList.toggle('selected', id === tree.id));
+  document.getElementById('tc-id').textContent = tree.id;
+  document.getElementById('tc-common').textContent = tree.common_name;
+  document.getElementById('tc-species').textContent = tree.species;
+  const stEl = document.getElementById('tc-status');
+  stEl.className = `status-chip ${tree.status}`;
+  stEl.textContent = `● ${tree.status_label}`;
+  document.getElementById('tc-height').textContent = `${tree.height_m.toFixed(1)} m`;
+  document.getElementById('tc-trunk').textContent = `${tree.trunk_cm} cm`;
+  document.getElementById('tc-irrigation').textContent = tree.irrigation;
+  document.getElementById('tc-pruning').textContent = tree.last_pruning;
+  document.getElementById('tc-zone').textContent = `Secteur : ${tree.zone}`;
+  treeCard.classList.add('visible');
+
+  // Gently frame the selected tree from the open boulevard centerline (never inside sidewalk facades)
+  const tPos = new THREE.Vector3(...tree.position_rub);
+  const camTarget = new THREE.Vector3(11.5, 4.6, tPos.z + 24.0);
+  if (guidedTourActive) setGuidedTour(false);
+  if (isSoftwareWebGL) {
+    camera.position.copy(camTarget);
+    controls.target.copy(tPos);
+    camera.lookAt(tPos);
+    controls.update();
+    animTargetPos = null;
+    animTargetLook = null;
+  } else {
+    animTargetLook = tPos.clone();
+    animTargetPos = camTarget;
+  }
+  requestRenderBurst(4);
+}
+
+function closeTreeCard() {
+  selectedTreeId = null;
+  treePinElements.forEach((el) => el.classList.remove('selected'));
+  treeCard.classList.remove('visible');
+}
+
+function buildTreePins(manifest) {
+  clearTreePins();
+  const trees = manifest?.chajarati_trees || [];
+  trees.forEach((tree) => {
+    const btn = document.createElement('button');
+    btn.className = 'tree-pin';
+    btn.dataset.status = tree.status;
+    btn.dataset.treeId = tree.id;
+    btn.innerHTML = `<span class="dot"></span><span>${tree.id}</span>`;
+    btn.title = `${tree.common_name} (${tree.height_m} m) — ${tree.status_label}`;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openTreeCard(tree);
+    });
+    btn.style.display = 'none';
+    overlayLayer.appendChild(btn);
+    treePinElements.set(tree.id, btn);
+  });
+}
+
+const _treeWorldVec = new THREE.Vector3();
+function updateTreePinsProjection() {
+  if (!chajaratiEnabled || !currentManifest?.chajarati_trees) {
+    treePinElements.forEach((el) => { el.style.display = 'none'; });
+    return;
+  }
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  currentManifest.chajarati_trees.forEach((tree) => {
+    const el = treePinElements.get(tree.id);
+    if (!el) return;
+    if (chajaratiFilter !== 'all' && tree.status !== chajaratiFilter) {
+      el.style.display = 'none';
+      return;
+    }
+    _treeWorldVec.set(...tree.position_rub);
+    const dist = camera.position.distanceTo(_treeWorldVec);
+    const isSelected = selectedTreeId === tree.id;
+    if (!isSelected && dist > 340.0) {
+      el.style.display = 'none';
+      return;
+    }
+    _projVec.copy(_treeWorldVec).project(camera);
+    if (_projVec.z > 1.0 || _projVec.x < -1.12 || _projVec.x > 1.12 || _projVec.y < -1.12 || _projVec.y > 1.12) {
+      el.style.display = 'none';
+      return;
+    }
+    const sx = (_projVec.x * 0.5 + 0.5) * w;
+    const sy = (-_projVec.y * 0.5 + 0.5) * h;
+    el.classList.toggle('compact', !isSelected && dist > 125.0);
+    el.style.display = 'inline-flex';
+    el.style.left = `${sx.toFixed(1)}px`;
+    el.style.top = `${sy.toFixed(1)}px`;
+  });
+}
+
+// ============================================================
+// 3D Distance Ruler (Mairie urbanism measurement tool)
+// ============================================================
+function clearRuler() {
+  rulerPoints = [];
+  while (rulerGroup.children.length > 0) {
+    const child = rulerGroup.children.pop();
+    child.geometry?.dispose();
+    child.material?.dispose();
+  }
+  if (rulerLabelEl) {
+    rulerLabelEl.remove();
+    rulerLabelEl = null;
+  }
+}
+
+function addRulerPoint(pt) {
+  if (rulerPoints.length >= 2) clearRuler();
+  rulerPoints.push(pt.clone());
+
+  const sphere = new THREE.Mesh(
+    new THREE.SphereGeometry(0.42, 16, 16),
+    new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
+  );
+  sphere.position.copy(pt);
+  rulerGroup.add(sphere);
+
+  if (rulerPoints.length === 2) {
+    const lineGeo = new THREE.BufferGeometry().setFromPoints(rulerPoints);
+    const lineMat = new THREE.LineBasicMaterial({ color: 0x38bdf8 });
+    rulerGroup.add(new THREE.Line(lineGeo, lineMat));
+
+    const dist = rulerPoints[0].distanceTo(rulerPoints[1]);
+    rulerLabelEl = document.createElement('div');
+    rulerLabelEl.className = 'ruler-label';
+    rulerLabelEl.textContent = `${dist.toFixed(1).replace('.', ',')} m`;
+    overlayLayer.appendChild(rulerLabelEl);
+    showToast(`Distance mesurée : ${dist.toFixed(1).replace('.', ',')} m`);
+  } else {
+    showToast('Point 1 posé — cliquez sur un 2e point pour mesurer');
+  }
+}
+
+function updateRulerLabelProjection() {
+  if (!rulerLabelEl || rulerPoints.length < 2) return;
+  _projVec.copy(rulerPoints[0]).add(rulerPoints[1]).multiplyScalar(0.5);
+  _projVec.y += 1.4;
+  _projVec.project(camera);
+  if (_projVec.z > 1.0) {
+    rulerLabelEl.style.display = 'none';
+    return;
+  }
+  rulerLabelEl.style.display = 'block';
+  rulerLabelEl.style.left = `${((_projVec.x * 0.5 + 0.5) * window.innerWidth).toFixed(1)}px`;
+  rulerLabelEl.style.top = `${((-_projVec.y * 0.5 + 0.5) * window.innerHeight).toFixed(1)}px`;
+}
+
+// ============================================================
+// Splat Streaming & Zone Loading
+// ============================================================
+function updateQualityUi(manifest, usingFast) {
+  if (splatBadgeEl && manifest) {
+    if (usingFast && manifest.fast_splat_count) {
+      splatBadgeEl.textContent = `${Math.round(manifest.fast_splat_count / 1e3)} K splats · Fluide`;
+    } else if (manifest.splat_count) {
+      splatBadgeEl.textContent = `${(manifest.splat_count / 1e6).toFixed(2).replace('.', ',')} M splats SH3`;
+    }
+  }
+  if (toggleQualityBtn) {
+    const hasFast = Boolean(manifest?.fast_spz_url);
+    toggleQualityBtn.disabled = !hasFast;
+    toggleQualityBtn.classList.toggle('active', !usingFast);
+    toggleQualityBtn.textContent = usingFast
+      ? 'Qualité : Fluide (780K)'
+      : 'Qualité : Ultra (2,94M)';
+  }
+}
+
+function startLoadingProgress(label, sizeHint = '') {
+  if (!loadingCurtain) return;
+  loadingCurtain.classList.remove('hidden');
+  if (loaderStatus) {
+    loaderStatus.textContent = sizeHint
+      ? `Streaming ${label} (${sizeHint})…`
+      : `Streaming ${label}…`;
+  }
+  let pct = 12;
+  if (loaderFill) loaderFill.style.width = `${pct}%`;
+  clearInterval(loaderTimer);
+  loaderTimer = setInterval(() => {
+    pct = Math.min(92, pct + (94 - pct) * 0.14);
+    if (loaderFill) loaderFill.style.width = `${pct.toFixed(0)}%`;
+  }, 220);
+}
+
+function finishLoadingProgress() {
+  clearInterval(loaderTimer);
+  if (loaderFill) loaderFill.style.width = '100%';
+  setTimeout(() => {
+    if (loadingCurtain) loadingCurtain.classList.add('hidden');
+  }, 260);
+}
+
+function mountSplatMesh({ url, label, paged = false, splatScale = 1.0, sizeHint = '' }) {
   if (!SplatMesh || !sparkRenderer) return false;
   disposeCurrentSplat();
+  startLoadingProgress(label, sizeHint);
 
   const modifier = ensureDynoAtmosphereModifier();
-  const lodScale = sharp360Enabled ? 2.0 : 1.5;
+  const lodScale = sharp360Enabled ? 2.0 : 1.25;
   const behindFov = sharp360Enabled ? 0.65 : 0.20;
   const options = paged
-    ? {
-        url,
-        paged: true,
-        lodScale,
-        behindFoveate: behindFov,
-      }
-    : {
-        url,
-        extSplats: true,
-        lod: true,
-        lodScale,
-        behindFoveate: behindFov,
-      };
+    ? { url, paged: true, lodScale, behindFoveate: behindFov }
+    : { url, extSplats: true, lod: !isSoftwareWebGL, lodScale, behindFoveate: behindFov };
 
   if (modifier) {
     options.worldModifiers = [modifier];
   }
 
-  options.onLoad = async () => {
-    statusEl.textContent = `Splat pret: ${label}`;
+  options.onLoad = () => {
+    statusEl.textContent = `Prêt (${label})`;
     setOsmAndGridVisibility(false);
     syncAtmosphereToSplat();
     applySharp360Setting();
-    await refreshSplatEnvMap();
+    requestRenderBurst(4);
+    finishLoadingProgress();
   };
 
   currentSplatMesh = new SplatMesh(options);
+  if (splatScale && Math.abs(splatScale - 1.0) > 1e-3) {
+    currentSplatMesh.scale.setScalar(splatScale);
+  }
   if (flip180Enabled) {
     currentSplatMesh.quaternion.set(1, 0, 0, 0);
   }
   scene.add(currentSplatMesh);
   syncAtmosphereToSplat();
+  requestRenderBurst(3);
 
-  modeEl.textContent = `Spark 2.4 3DGS (${label})`;
-  statusEl.textContent = `Streaming ${label}...`;
+  modeEl.textContent = `Spark 2.4 (${label})`;
+  statusEl.textContent = `Streaming ${label}…`;
   return true;
 }
 
-async function tryLoadSplat(url, label, { paged = false } = {}) {
+async function tryLoadSplat(url, label, { paged = false, splatScale = 1.0, sizeHint = '' } = {}) {
   if (!url || !SplatMesh || !sparkRenderer) return false;
   try {
     const head = await fetch(url, { method: 'HEAD' });
     if (!head.ok) return false;
-    return mountSplatMesh({ url, label, paged });
+    return mountSplatMesh({ url, label, paged, splatScale, sizeHint });
   } catch {
     return false;
   }
 }
 
+async function mountManifestSplat(manifest) {
+  const splatScale = Number(manifest.splat_scale || 1.0);
+  const useFastFirst = activeQualityTier === 'fast' && Boolean(manifest.fast_spz_url);
+  // Priority loading order: chunked .rad LoD (paged) -> adaptive .spz v3 -> .sog -> fallback _clean.ply
+  const candidates = useFastFirst
+    ? [
+        { url: manifest.rad_lod_url, label: 'RAD LoD', paged: true, isFast: false, sizeHint: 'streaming LoD' },
+        { url: manifest.fast_spz_url, label: 'SPZ v3 Fluide', paged: false, isFast: true, sizeHint: '14,8 Mo · 780 K splats' },
+        { url: manifest.spz_url || manifest.splat_url, label: 'SPZ v3 Ultra', paged: false, isFast: false, sizeHint: '65,6 Mo · 2,94 M splats' },
+        { url: manifest.sog_url, label: 'SOG v3', paged: false, isFast: false, sizeHint: '' },
+        { url: manifest.fallback_ply_url, label: 'PLY RUB', paged: false, isFast: false, sizeHint: '' },
+      ]
+    : [
+        { url: manifest.rad_lod_url, label: 'RAD LoD', paged: true, isFast: false, sizeHint: 'streaming LoD' },
+        { url: manifest.spz_url || manifest.splat_url, label: 'SPZ v3 Ultra', paged: false, isFast: false, sizeHint: '65,6 Mo · 2,94 M splats' },
+        { url: manifest.fast_spz_url, label: 'SPZ v3 Fluide', paged: false, isFast: true, sizeHint: '14,8 Mo · 780 K splats' },
+        { url: manifest.sog_url, label: 'SOG v3', paged: false, isFast: false, sizeHint: '' },
+        { url: manifest.fallback_ply_url, label: 'PLY RUB', paged: false, isFast: false, sizeHint: '' },
+      ];
+
+  for (const c of candidates) {
+    if (!c.url) continue;
+    if (await tryLoadSplat(c.url, c.label, { paged: c.paged, splatScale, sizeHint: c.sizeHint })) {
+      updateQualityUi(manifest, c.isFast);
+      return true;
+    }
+  }
+  return false;
+}
+
 async function loadZone(zoneId) {
-  statusEl.textContent = `Chargement ${zoneId}...`;
+  statusEl.textContent = `Chargement ${zoneId}…`;
   if (currentOsmGroup) {
     scene.remove(currentOsmGroup);
     currentOsmGroup = null;
   }
   disposeCurrentSplat();
-  setOsmAndGridVisibility(true);
+  closeTreeCard();
+  clearRuler();
 
-  let manifest;
-  try {
-    const resp = await fetch(`./assets/${zoneId}/scene_manifest.json`);
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    manifest = await resp.json();
-    currentManifest = manifest;
-  } catch {
-    statusEl.textContent = `Executez 'make plan ZONE=${zoneId}' d'abord`;
+  let manifest = null;
+  for (const manifestFile of ['scene_manifest_live.json', 'scene_manifest.json']) {
+    try {
+      const resp = await fetch(`./assets/${zoneId}/${manifestFile}`, { cache: 'no-store' });
+      if (resp.ok) {
+        manifest = await resp.json();
+        break;
+      }
+    } catch {
+      // try fallback manifest
+    }
+  }
+  if (!manifest) {
+    statusEl.textContent = `Manifeste introuvable pour ${zoneId}`;
+    finishLoadingProgress();
     return;
   }
+  currentManifest = manifest;
+  updateQualityUi(manifest, activeQualityTier === 'fast' && Boolean(manifest.fast_spz_url));
 
-  // Camera presets
+  // Camera presets in bottom floating Visite Mairie dock
   presetContainer.innerHTML = '';
   (manifest.camera_presets || []).forEach((preset, idx) => {
     const btn = document.createElement('button');
+    btn.dataset.presetId = preset.id;
     btn.textContent = preset.name;
-    btn.addEventListener('click', () => flyToPreset(preset));
+    btn.title = preset.subtitle || preset.name;
+    btn.addEventListener('click', () => {
+      flyToPreset(preset);
+      requestRenderBurst(16);
+    });
     presetContainer.appendChild(btn);
-    if (idx === 0) flyToPreset(preset);
+    if (idx === 0) flyToPreset(preset, { immediate: true });
   });
 
+  buildTreePins(manifest);
   buildHybridPbrOverlays(manifest);
 
-  // Load metric OSM 3D building prior OBJ (RUB Y-up)
-  const loader = new OBJLoader();
-  loader.load(
-    manifest.osm_massing_obj_url,
-    (obj) => {
-      obj.traverse((child) => {
-        if (child.isMesh) {
-          child.material = new THREE.MeshStandardMaterial({
-            color: 0x38bdf8,
-            roughness: 0.45,
-            metalness: 0.25,
-            transparent: true,
-            opacity: 0.68,
-            wireframe: wireframeEnabled,
-          });
-        }
-      });
-      currentOsmGroup = obj;
-      currentOsmGroup.visible = !currentSplatMesh;
-      scene.add(currentOsmGroup);
-      if (!currentSplatMesh) {
-        statusEl.textContent = `${manifest.name} pret`;
-      }
-    },
-    undefined,
-    () => {
-      statusEl.textContent = 'Maillage OSM introuvable (executez make osm)';
-    }
-  );
-
-  // Priority loading order: chunked .rad LoD (paged) -> .spz v4 -> .sog -> fallback _clean.ply
-  const candidates = [
-    { url: manifest.rad_lod_url, label: 'RAD LoD Paged', paged: true },
-    { url: manifest.spz_url || manifest.splat_url, label: 'SPZ v4', paged: false },
-    { url: manifest.sog_url, label: 'SOG v3', paged: false },
-    { url: manifest.fallback_ply_url, label: 'PLY RUB', paged: false },
-  ];
-
-  for (const c of candidates) {
-    if (await tryLoadSplat(c.url, c.label, { paged: c.paged })) {
-      return;
-    }
+  // Load metric OSM 3D prior OBJ quietly as optional toggleable layer
+  if (manifest.osm_massing_obj_url) {
+    const loader = new OBJLoader();
+    loader.load(
+      manifest.osm_massing_obj_url,
+      (obj) => {
+        obj.traverse((child) => {
+          if (child.isMesh) {
+            child.material = new THREE.MeshStandardMaterial({
+              color: 0x38bdf8,
+              roughness: 0.45,
+              metalness: 0.25,
+              transparent: true,
+              opacity: 0.55,
+              wireframe: wireframeEnabled,
+            });
+          }
+        });
+        currentOsmGroup = obj;
+        currentOsmGroup.visible = false;
+        scene.add(currentOsmGroup);
+      },
+      undefined,
+      () => {}
+    );
   }
-  modeEl.textContent = 'OSM 3D Prior (en attente du .rad / .spz GPU)';
+
+  if (await mountManifestSplat(manifest)) {
+    return;
+  }
+  setOsmAndGridVisibility(true);
+  modeEl.textContent = 'OSM 3D Prior';
+  requestRenderBurst(8);
+  finishLoadingProgress();
 }
 
-// 360° Free-Look mouse & touch drag handlers (active in walk360 mode)
+// Pointer handlers for 360° Free-Look & 3D Distance Ruler
+let pointerDownPos = { x: 0, y: 0 };
 renderer.domElement.addEventListener('pointerdown', (e) => {
+  pointerDownPos = { x: e.clientX, y: e.clientY };
   if (navMode !== 'walk360') return;
   isDragging360 = true;
   lastPointerX = e.clientX;
@@ -796,11 +1102,23 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   );
 });
 
-const stopDrag360 = () => {
+renderer.domElement.addEventListener('pointerup', (e) => {
   isDragging360 = false;
-};
-renderer.domElement.addEventListener('pointerup', stopDrag360);
-renderer.domElement.addEventListener('pointercancel', stopDrag360);
+  if (!rulerEnabled) return;
+  const moved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
+  if (moved > 5) return; // Ignore orbit drags
+  const rect = renderer.domElement.getBoundingClientRect();
+  const ndc = new THREE.Vector2(
+    ((e.clientX - rect.left) / rect.width) * 2 - 1,
+    -((e.clientY - rect.top) / rect.height) * 2 + 1
+  );
+  raycaster.setFromCamera(ndc, camera);
+  const hit = new THREE.Vector3();
+  if (raycaster.ray.intersectPlane(groundPlane, hit)) {
+    addRulerPoint(hit);
+  }
+});
+renderer.domElement.addEventListener('pointercancel', () => { isDragging360 = false; });
 
 renderer.domElement.addEventListener(
   'wheel',
@@ -812,26 +1130,75 @@ renderer.domElement.addEventListener(
   { passive: false }
 );
 
-// Keyboard support: AZERTY (ZQSD) + QWERTY (WASD) + Arrows + H (hide HUD) + F (fullscreen)
+// Keyboard support: AZERTY (ZQSD) + QWERTY (WASD) + Arrows + H (Zen UI)
 window.addEventListener('keydown', (e) => {
   if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
   const k = e.key.toLowerCase();
   if (k === 'h') {
-    setHudHidden(!hudHidden);
+    setZenMode(!zenMode);
+    return;
+  }
+  if (k === 'escape') {
+    closeTreeCard();
+    if (rulerEnabled) toggleRulerBtn.click();
     return;
   }
   keysPressed.add(k);
 });
-window.addEventListener('keyup', (e) => {
-  keysPressed.delete(e.key.toLowerCase());
-});
+window.addEventListener('keyup', (e) => keysPressed.delete(e.key.toLowerCase()));
 
-// UI event bindings
+// UI Event Bindings
 zoneSelect.addEventListener('change', (e) => loadZone(e.target.value));
 
 document.querySelectorAll('[data-nav]').forEach((btn) => {
   btn.addEventListener('click', () => setNavMode(btn.dataset.nav));
 });
+
+if (toggleSettingsBtn) {
+  toggleSettingsBtn.addEventListener('click', () => setSettingsOpen(!settingsOpen));
+}
+
+if (toggleChajaratiBtn) {
+  toggleChajaratiBtn.addEventListener('click', () => {
+    chajaratiEnabled = !chajaratiEnabled;
+    toggleChajaratiBtn.classList.toggle('active-emerald', chajaratiEnabled);
+    if (chajaratiBar) chajaratiBar.classList.toggle('visible', chajaratiEnabled);
+    if (!chajaratiEnabled) closeTreeCard();
+    else showToast('Couche Chajarati active — cliquez sur un palmier 3D pour ouvrir sa fiche');
+  });
+}
+
+document.querySelectorAll('[data-tree-filter]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    chajaratiFilter = btn.dataset.treeFilter;
+    document.querySelectorAll('[data-tree-filter]').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+  });
+});
+
+if (tcClose) tcClose.addEventListener('click', closeTreeCard);
+if (tcReportBtn) {
+  tcReportBtn.addEventListener('click', () => {
+    if (!selectedTreeId) return;
+    showToast(`Ticket Chajarati créé pour ${selectedTreeId} — prêt pour l'équipe terrain`, 3500);
+  });
+}
+
+if (toggleRulerBtn) {
+  toggleRulerBtn.addEventListener('click', () => {
+    rulerEnabled = !rulerEnabled;
+    toggleRulerBtn.classList.toggle('active', rulerEnabled);
+    if (!rulerEnabled) {
+      clearRuler();
+    } else {
+      showToast('Règle 3D active — cliquez 2 points sur le boulevard pour mesurer');
+    }
+  });
+}
+
+if (toggleTourBtn) {
+  toggleTourBtn.addEventListener('click', () => setGuidedTour(!guidedTourActive));
+}
 
 if (toggleAutoPanBtn) {
   toggleAutoPanBtn.addEventListener('click', (e) => {
@@ -852,45 +1219,35 @@ if (toggleSharp360Btn) {
 if (toggleFullscreenBtn) {
   toggleFullscreenBtn.addEventListener('click', async () => {
     try {
-      if (!document.fullscreenElement) {
-        await document.documentElement.requestFullscreen();
-      } else {
-        await document.exitFullscreen();
-      }
+      if (!document.fullscreenElement) await document.documentElement.requestFullscreen();
+      else await document.exitFullscreen();
     } catch (err) {
       console.warn('Fullscreen unavailable:', err);
     }
   });
 }
 
-if (toggleHudBtn) {
-  toggleHudBtn.addEventListener('click', () => setHudHidden(true));
-}
-if (restoreHudBtn) {
-  restoreHudBtn.addEventListener('click', () => setHudHidden(false));
-}
-
-if (fovSlider) {
-  fovSlider.addEventListener('input', (e) => setFov(e.target.value));
-}
+if (toggleHudBtn) toggleHudBtn.addEventListener('click', () => setZenMode(true));
+if (restoreHudBtn) restoreHudBtn.addEventListener('click', () => setZenMode(false));
+if (fovSlider) fovSlider.addEventListener('input', (e) => setFov(e.target.value));
 
 if (btnSnapshot) {
   btnSnapshot.addEventListener('click', () => {
     renderer.render(scene, camera);
     const link = document.createElement('a');
-    link.download = `casa3d_${zoneSelect.value}_360.png`;
+    link.download = `casablanca_3d_${zoneSelect.value}.png`;
     link.href = renderer.domElement.toDataURL('image/png');
     link.click();
-    statusEl.textContent = 'Capture PNG exportee';
+    showToast('Capture PNG haute définition téléchargée');
   });
 }
 
-// WebXR immersive-vr auto-detection for VR headsets (Quest 3 / PCVR / Vision Pro)
+// WebXR immersive-vr auto-detection
 if (btnVr && navigator.xr && typeof navigator.xr.isSessionSupported === 'function') {
   navigator.xr.isSessionSupported('immersive-vr').then((supported) => {
     if (!supported) return;
     btnVr.disabled = false;
-    btnVr.title = 'Lancer l immersion 360° WebXR VR';
+    btnVr.title = "Lancer l'immersion 360° WebXR VR";
     let currentXrSession = null;
     btnVr.addEventListener('click', async () => {
       if (currentXrSession) {
@@ -917,11 +1274,25 @@ if (btnVr && navigator.xr && typeof navigator.xr.isSessionSupported === 'functio
   }).catch(() => {});
 }
 
+if (toggleQualityBtn) {
+  toggleQualityBtn.addEventListener('click', async () => {
+    if (!currentManifest?.fast_spz_url) return;
+    activeQualityTier = activeQualityTier === 'fast' ? 'ultra' : 'fast';
+    showToast(
+      activeQualityTier === 'fast'
+        ? 'Mode Fluide activé (780 K splats · 14,8 Mo)'
+        : 'Mode Ultra HD activé (2,94 M splats SH3 · 65,6 Mo)'
+    );
+    await mountManifestSplat(currentManifest);
+  });
+}
+
 document.querySelectorAll('[data-mood]').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('[data-mood]').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     applyMood(btn.dataset.mood);
+    requestRenderBurst(8);
   });
 });
 
@@ -932,29 +1303,34 @@ toggleDofBtn.addEventListener('click', (e) => {
     sparkRenderer.apertureAngle = 0.0;
     sparkRenderer.focalDistance = 0.0;
   }
+  requestRenderBurst(6);
 });
 
 toggleAcesBtn.addEventListener('click', (e) => {
   acesEnabled = !acesEnabled;
   e.currentTarget.classList.toggle('active', acesEnabled);
   applyToneMapping();
+  requestRenderBurst(6);
 });
 
 toggleHazeBtn.addEventListener('click', (e) => {
   hazeEnabled = !hazeEnabled;
   e.currentTarget.classList.toggle('active', hazeEnabled);
   applyMood(currentMoodKey);
+  requestRenderBurst(6);
 });
 
 toggleHybridBtn.addEventListener('click', (e) => {
   hybridPbrEnabled = !hybridPbrEnabled;
   e.currentTarget.classList.toggle('active', hybridPbrEnabled);
   if (currentHybridGroup) currentHybridGroup.visible = hybridPbrEnabled;
+  requestRenderBurst(6);
 });
 
 toggleOsmBtn.addEventListener('click', () => {
   const next = currentOsmGroup ? !currentOsmGroup.visible : !grid.visible;
   setOsmAndGridVisibility(next);
+  requestRenderBurst(6);
 });
 
 toggleWireBtn.addEventListener('click', (e) => {
@@ -965,21 +1341,20 @@ toggleWireBtn.addEventListener('click', (e) => {
       if (c.isMesh && c.material) c.material.wireframe = wireframeEnabled;
     });
   }
+  requestRenderBurst(6);
 });
 
 toggleFlipBtn.addEventListener('click', (e) => {
   flip180Enabled = !flip180Enabled;
   e.currentTarget.classList.toggle('active', flip180Enabled);
   if (currentSplatMesh) {
-    if (flip180Enabled) {
-      currentSplatMesh.quaternion.set(1, 0, 0, 0);
-    } else {
-      currentSplatMesh.quaternion.identity();
-    }
+    if (flip180Enabled) currentSplatMesh.quaternion.set(1, 0, 0, 0);
+    else currentSplatMesh.quaternion.identity();
   }
+  requestRenderBurst(8);
 });
 
-// Drag & Drop local .rad / .spz / .sog / .ply support with proper blob lifecycle
+// Drag & Drop local .rad / .spz / .sog / .ply support
 ['dragenter', 'dragover'].forEach((ev) =>
   dropzone.addEventListener(ev, (e) => {
     e.preventDefault();
@@ -1002,7 +1377,8 @@ dropzone.addEventListener('drop', (e) => {
   const lower = file.name.toLowerCase();
   const isRad = lower.endsWith('.rad');
   const blobUrl = URL.createObjectURL(file);
-  mountSplatMesh({ url: blobUrl, label: file.name, paged: isRad });
+  const splatScale = Number(currentManifest?.splat_scale || 1.0);
+  mountSplatMesh({ url: blobUrl, label: file.name, paged: isRad, splatScale });
   currentBlobUrl = blobUrl;
 });
 
@@ -1010,18 +1386,20 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  requestRenderBurst(8);
 });
 
+// Initialize
 applyMood('day');
 loadZone(zoneSelect.value);
 
 function stepWalk360(dt) {
   if (autoPan360 && !isDragging360) {
-    walkYaw -= 0.22 * dt;
+    walkYaw -= 0.20 * dt;
   }
   camera.rotation.set(walkPitch, walkYaw, 0, 'YXZ');
 
-  const speed = (keysPressed.has('shift') ? 22.0 : 6.5) * dt;
+  const speed = (keysPressed.has('shift') ? 24.0 : 8.0) * dt;
   camera.getWorldDirection(_fwdVec);
   _fwdVec.y = 0;
   if (_fwdVec.lengthSq() > 1e-6) _fwdVec.normalize();
@@ -1047,18 +1425,45 @@ function stepWalk360(dt) {
   }
 }
 
+function stepGuidedTour(dt) {
+  const presets = currentManifest?.camera_presets || [];
+  if (presets.length < 2) return;
+  const segDur = 7.5; // seconds per preset transition
+  guidedTourClock += dt;
+  const totalDur = segDur * presets.length;
+  const t = guidedTourClock % totalDur;
+  const idx = Math.floor(t / segDur);
+  const nextIdx = (idx + 1) % presets.length;
+  const u = (t - idx * segDur) / segDur;
+  // Smoothstep easing for cinema glide
+  const ease = u * u * (3.0 - 2.0 * u);
+  const a = presetToThree(presets[idx]);
+  const b = presetToThree(presets[nextIdx]);
+  camera.position.lerpVectors(a.pos, b.pos, ease);
+  controls.target.lerpVectors(a.tgt, b.tgt, ease);
+  highlightActivePreset(presets[u < 0.5 ? idx : nextIdx].id);
+  controls.update();
+}
+
 function animate() {
   const dt = Math.min(_clock.getDelta(), 0.1);
+  skyUniforms.uTime.value += dt;
 
   if (navMode === 'walk360') {
     stepWalk360(dt);
+  } else if (guidedTourActive) {
+    stepGuidedTour(dt);
   } else {
     if (animTargetPos && animTargetLook) {
-      camera.position.lerp(animTargetPos, 0.065);
-      controls.target.lerp(animTargetLook, 0.065);
+      const lerpAlpha = isSoftwareWebGL ? 0.45 : 0.08;
+      camera.position.lerp(animTargetPos, lerpAlpha);
+      controls.target.lerp(animTargetLook, lerpAlpha);
       if (camera.position.distanceTo(animTargetPos) < 0.35) {
+        camera.position.copy(animTargetPos);
+        controls.target.copy(animTargetLook);
         animTargetPos = null;
         animTargetLook = null;
+        requestRenderBurst(6);
       }
     }
     controls.update();
@@ -1070,13 +1475,35 @@ function animate() {
 
   if (sparkRenderer && dofEnabled) {
     const focusDist = navMode === 'walk360'
-      ? 18.0
-      : Math.max(1.5, camera.position.distanceTo(controls.target));
+      ? 22.0
+      : Math.max(2.0, camera.position.distanceTo(controls.target));
     sparkRenderer.focalDistance = focusDist;
-    sparkRenderer.apertureAngle = 0.0045;
+    sparkRenderer.apertureAngle = 0.004;
   }
 
+  updateTreePinsProjection();
+  updateRulerLabelProjection();
   updateCompassTelemetry();
-  renderer.render(scene, camera);
+
+  const nowMs = performance.now();
+  const camSig = `${camera.position.x.toFixed(2)},${camera.position.y.toFixed(2)},${camera.position.z.toFixed(2)}|${camera.quaternion.x.toFixed(4)},${camera.quaternion.y.toFixed(4)},${camera.quaternion.z.toFixed(4)},${camera.quaternion.w.toFixed(4)}|${camera.fov.toFixed(1)}`;
+  if (camSig !== lastCamSig) {
+    lastCamSig = camSig;
+    renderBurstFrames = Math.max(renderBurstFrames, isSoftwareWebGL ? 3 : 4);
+  }
+
+  if (!isSoftwareWebGL) {
+    renderer.render(scene, camera);
+    lastRenderTimeMs = nowMs;
+  } else {
+    const activeAnim = guidedTourActive || autoPan360 || Boolean(animTargetPos);
+    const wantsFrame = renderBurstFrames > 0 || activeAnim;
+    const gapElapsed = (nowMs - lastRenderTimeMs) >= 320;
+    if (wantsFrame && gapElapsed) {
+      renderer.render(scene, camera);
+      lastRenderTimeMs = performance.now();
+      if (renderBurstFrames > 0) renderBurstFrames -= 1;
+    }
+  }
 }
 renderer.setAnimationLoop(animate);

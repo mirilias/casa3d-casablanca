@@ -1,0 +1,190 @@
+{
+  "zone_id": "twin_center_massira",
+  "name": "Twin Center → Bd Al Massira Al Khadra",
+  "district": "Maarif / Anfa, Casablanca",
+  "coordinate_frame": "rub_y_up",
+  "splat_scale": 45.0,
+  "splat_count": 2935661,
+  "fast_splat_count": 780042,
+  "corridor_length_m": 450.0,
+  "corridor_width_m": 90.0,
+  "origin_wgs84": {
+    "lat": 33.58658,
+    "lon": -7.63221,
+    "alt": 52.0,
+    "label": "Carrefour Twin Center (Zerktouni × Massira Al Khadra)"
+  },
+  "rad_lod_url": null,
+  "spz_url": "./assets/twin_center_massira/twin_center_massira.spz",
+  "fast_spz_url": "./assets/twin_center_massira/twin_center_massira_fast.spz",
+  "splat_url": "./assets/twin_center_massira/twin_center_massira.spz",
+  "sog_url": null,
+  "fallback_ply_url": null,
+  "osm_massing_obj_url": "./assets/twin_center_massira/massing_enu.obj",
+  "geo_anchor_url": "./assets/twin_center_massira/geo_anchor.json",
+  "camera_presets": [
+    {
+      "id": "twin_hero",
+      "name": "Twin Center",
+      "subtitle": "Carrefour Zerktouni × Massira",
+      "position_rub": [11.5, 4.6, -156.0],
+      "target_rub": [11.5, 25.5, -218.0],
+      "position_enu": [11.5, 156.0, 4.6],
+      "target_enu": [11.5, 218.0, 25.5],
+      "fov": 56.0
+    },
+    {
+      "id": "onomo_corner",
+      "name": "ONOMO & Massira",
+      "subtitle": "Façade architecturale & palmiers",
+      "position_rub": [11.0, 4.4, 240.0],
+      "target_rub": [17.0, 9.5, 165.0],
+      "position_enu": [11.0, -240.0, 4.4],
+      "target_enu": [17.0, -165.0, 9.5],
+      "fov": 54.0
+    },
+    {
+      "id": "massira_walk",
+      "name": "Palmiers Piéton",
+      "subtitle": "Promenade trottoir Bd Al Massira",
+      "position_rub": [19.0, 3.8, 128.0],
+      "target_rub": [19.5, 8.8, 22.0],
+      "position_enu": [19.0, -128.0, 3.8],
+      "target_enu": [19.5, -22.0, 8.8],
+      "fov": 56.0
+    },
+    {
+      "id": "mairie_overview",
+      "name": "Vue Mairie",
+      "subtitle": "Panorama oblique du carrefour",
+      "position_rub": [44.0, 26.0, -96.0],
+      "target_rub": [9.0, 16.0, -202.0],
+      "position_enu": [44.0, 96.0, 26.0],
+      "target_enu": [9.0, 202.0, 16.0],
+      "fov": 48.0
+    },
+    {
+      "id": "corridor_aerial",
+      "name": "Corridor Global",
+      "subtitle": "Perspective complète 450 m",
+      "position_rub": [52.0, 32.0, 230.0],
+      "target_rub": [18.0, 10.0, -40.0],
+      "position_enu": [52.0, -230.0, 32.0],
+      "target_enu": [18.0, 40.0, 10.0],
+      "fov": 46.0
+    }
+  ],
+  "chajarati_trees": [
+    {
+      "id": "CAS-MAA-014",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail du Mexique",
+      "position_rub": [18.0, 7.2, -184.0],
+      "height_m": 11.4,
+      "trunk_cm": 42,
+      "status": "sain",
+      "status_label": "Sain · Croissance optimale",
+      "irrigation": "Normal (1× / semaine)",
+      "last_pruning": "Oct. 2026",
+      "zone": "Parvis Twin Center"
+    },
+    {
+      "id": "CAS-MAA-018",
+      "species": "Phoenix canariensis",
+      "common_name": "Palmier des Canaries",
+      "position_rub": [9.5, 5.8, -172.0],
+      "height_m": 9.8,
+      "trunk_cm": 58,
+      "status": "elaguer",
+      "status_label": "À élaguer · Palmes basses sèches",
+      "irrigation": "Normal (1× / semaine)",
+      "last_pruning": "Jan. 2026",
+      "zone": "Carrefour Zerktouni × Massira"
+    },
+    {
+      "id": "CAS-MAA-027",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail du Mexique",
+      "position_rub": [23.5, 5.8, -52.0],
+      "height_m": 10.2,
+      "trunk_cm": 39,
+      "status": "sain",
+      "status_label": "Sain · Feuillage dense",
+      "irrigation": "Normal (goutte-à-goutte)",
+      "last_pruning": "Nov. 2026",
+      "zone": "Bd Al Massira Nord"
+    },
+    {
+      "id": "CAS-MAA-034",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail du Mexique",
+      "position_rub": [9.0, 5.5, 42.0],
+      "height_m": 9.5,
+      "trunk_cm": 36,
+      "status": "arroser",
+      "status_label": "Stress hydrique · À arroser",
+      "irrigation": "Prioritaire (+40 L sous 48h)",
+      "last_pruning": "Sep. 2026",
+      "zone": "Bd Al Massira Centre"
+    },
+    {
+      "id": "CAS-MAA-041",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail du Mexique",
+      "position_rub": [24.0, 5.8, 128.0],
+      "height_m": 10.6,
+      "trunk_cm": 41,
+      "status": "sain",
+      "status_label": "Sain · Alignement conforme",
+      "irrigation": "Normal (goutte-à-goutte)",
+      "last_pruning": "Nov. 2026",
+      "zone": "Promenade Massira"
+    },
+    {
+      "id": "CAS-MAA-049",
+      "species": "Ficus microcarpa",
+      "common_name": "Ficus d'alignement",
+      "position_rub": [19.5, 5.4, 185.0],
+      "height_m": 7.2,
+      "trunk_cm": 34,
+      "status": "arroser",
+      "status_label": "Sol sec · À arroser",
+      "irrigation": "Prioritaire (+30 L sous 48h)",
+      "last_pruning": "Août 2026",
+      "zone": "Carrefour ONOMO Hotel"
+    },
+    {
+      "id": "CAS-MAA-053",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail du Mexique",
+      "position_rub": [21.5, 6.2, 214.0],
+      "height_m": 11.1,
+      "trunk_cm": 44,
+      "status": "elaguer",
+      "status_label": "À élaguer · Proximité luminaire",
+      "irrigation": "Normal (1× / semaine)",
+      "last_pruning": "Fév. 2026",
+      "zone": "Parvis ONOMO Hotel"
+    }
+  ],
+  "landmarks": [
+    {
+      "id": "twin_center_west",
+      "name": "Twin Center - Tour Ouest (Kenzi Tower)",
+      "lat": 33.58672,
+      "lon": -7.63238,
+      "height_m": 115.0,
+      "footprint_m": [28.0, 28.0],
+      "category": "skyscraper"
+    },
+    {
+      "id": "twin_center_east",
+      "name": "Twin Center - Tour Est (Bureaux)",
+      "lat": 33.58644,
+      "lon": -7.63195,
+      "height_m": 115.0,
+      "footprint_m": [28.0, 28.0],
+      "category": "skyscraper"
+    }
+  ]
+}

@@ -648,10 +648,10 @@ python3 "$TRANSFORM_PY" \\
   --input "{enu_clean_ply}" \\
   --output "{rub_ply}"
 
-echo ">>> 2b. Compression Niantic SPZ v4 + SOG v3 + glTF KHR_gaussian_splatting (.glb) sur RUB Y-up"
+echo ">>> 2b. Compression Niantic SPZ v3 (Spark 2.4 natif) + SOG v3 + glTF KHR_gaussian_splatting (.glb) sur RUB Y-up"
 SPZ_OK=0
 if command -v splat-transform >/dev/null 2>&1; then
-  if splat-transform -w "{rub_ply}" --filter-nan --spz-version 4 "{spz_out}"; then
+  if splat-transform -w "{rub_ply}" --filter-nan --spz-version 3 "{spz_out}"; then
     SPZ_OK=1
   else
     echo "Warn: splat-transform SPZ a echoue; bascule sur ply_to_spz / 3dgsconverter."
