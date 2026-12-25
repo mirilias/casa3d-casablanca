@@ -467,7 +467,7 @@ class TestCasa3DPipeline(unittest.TestCase):
             cmd_str = " ".join(cmd)
             self.assertIn("--post_processing ppisp --no-ppisp-use-controller", cmd_str)
             self.assertIn("--disable_viewer", cmd_str)
-            self.assertIn("--packed", cmd_str)
+            self.assertIn("--no-packed", cmd_str)
             self.assertIn("--sh_fp16", cmd_str)
             self.assertIn("--visible_adam", cmd_str)
             self.assertNotIn("--use_bilateral_grid", cmd_str)

@@ -1307,7 +1307,6 @@ def build_gsplat_command(
         str(refine_stop),
         "--disable_viewer",
         "--disable_video",
-        "--packed",
         "--sh_fp16",
         "--visible_adam",
         "--save_ply",
@@ -1315,12 +1314,12 @@ def build_gsplat_command(
 
     if p.enable_3dgut:
         # NVIDIA 3DGUT (Unscented Transform + 3D Gaussian response evaluation).
-        # Note: gsplat@main has 0 viewmat gradients in eval3d (gsplat#1093) and forbids
-        # --antialiased with --with_ut/--with_eval3d (rendering.py:170), so both are omitted here.
-        cmd.extend(["--with_ut", "--with_eval3d"])
+        # Note: gsplat@main forbids --packed (Rendering.cpp:349) and --antialiased (rendering.py:170)
+        # with --with_eval3d/--with_ut, and has 0 viewmat gradients in eval3d (gsplat#1093).
+        cmd.extend(["--no-packed", "--with_ut", "--with_eval3d"])
     else:
-        # Pre-undistorted COLMAP pinhole mode: unlocks Mip-Splatting --antialiased and geometric --pose_opt
-        cmd.extend(["--antialiased", "--pose_opt", "--pose_opt_lr", "1e-5"])
+        # Pre-undistorted COLMAP pinhole mode: unlocks --packed, Mip-Splatting --antialiased, and --pose_opt
+        cmd.extend(["--packed", "--antialiased", "--pose_opt", "--pose_opt_lr", "1e-5"])
 
     if p.enable_ppisp:
         # CVPR 2026 NVIDIA PPISP (replaces removed --use_bilateral_grid in gsplat@main).
