@@ -169,11 +169,38 @@ def pack_frames_to_mp4(frames: list[Path], out_mp4: Path, fps: float = 24.0) -> 
     return (orig_w, orig_h)
 
 
+def _load_registered_images(sparse_dir: Path | None) -> set[str] | None:
+    """Return normalized relative image names registered in COLMAP sparse/0, or None if unavailable."""
+    if sparse_dir is None or not sparse_dir.is_dir():
+        return None
+    if not (sparse_dir / "images.bin").is_file() and not (sparse_dir / "images.txt").is_file():
+        return None
+    try:
+        import pycolmap  # type: ignore
+
+        rec = pycolmap.Reconstruction(str(sparse_dir))
+        reg = {img.name.replace("\\", "/") for img in rec.images.values()}
+        return reg if reg else None
+    except Exception:
+        pass
+    txt_path = sparse_dir / "images.txt"
+    if txt_path.is_file():
+        reg_txt: set[str] = set()
+        lines = [ln.strip() for ln in txt_path.read_text(encoding="utf-8").splitlines() if ln.strip() and not ln.startswith("#")]
+        for i in range(0, len(lines), 2):
+            parts = lines[i].split()
+            if len(parts) >= 10:
+                reg_txt.add(" ".join(parts[9:]).replace("\\", "/"))
+        return reg_txt if reg_txt else None
+    return None
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--src-images", required=True)
     p.add_argument("--dst-images", required=True)
     p.add_argument("--manifest-out", required=True)
+    p.add_argument("--sparse-dir", default="")
     p.add_argument("--seedvr2-repo", default="/opt/SeedVR2")
     p.add_argument("--seedvr2-python", default="/opt/seedvr2_venv/bin/python")
     p.add_argument("--model-dir", default="")
@@ -204,11 +231,27 @@ def main() -> None:
             "Install https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler into /opt/SeedVR2."
         )
 
+    sparse_dir = Path(args.sparse_dir).resolve() if args.sparse_dir.strip() else None
+    registered_set = _load_registered_images(sparse_dir)
+    skipped_unregistered = 0
+
     groups: dict[str, list[Path]] = {}
     for fp in sorted(src_root.rglob("*")):
         if fp.is_file() and fp.suffix.lower() in VALID_EXTS:
+            rel_str = fp.relative_to(src_root).as_posix()
+            if registered_set is not None and rel_str not in registered_set:
+                skipped_unregistered += 1
+                continue
             rel_parent = str(fp.relative_to(src_root).parent)
             groups.setdefault(rel_parent, []).append(fp)
+
+    if registered_set is not None:
+        total_reg_found = sum(len(v) for v in groups.values())
+        print(
+            f"[SeedVR2] Filtered to {total_reg_found} COLMAP-registered images from {sparse_dir} "
+            f"(skipped {skipped_unregistered} unregistered frames).",
+            flush=True,
+        )
 
     restored_count = 0
     passthrough_stills = 0
@@ -322,12 +365,13 @@ def main() -> None:
         "images_dir": str(dst_root),
         "frames_restored": restored_count,
         "stills_passthrough": passthrough_stills,
+        "skipped_unregistered": skipped_unregistered,
         "fallback_originals": fallback_copies,
     }
     Path(args.manifest_out).write_text(json.dumps(manifest, indent=2, ensure_ascii=False), encoding="utf-8")
     print(
         f"[SeedVR2] Done: {restored_count} video frames temporally restored, "
-        f"{passthrough_stills} HD stills preserved -> {dst_root}"
+        f"{passthrough_stills} HD stills preserved, {skipped_unregistered} unregistered skipped -> {dst_root}"
     )
 
 
@@ -345,6 +389,7 @@ set -euo pipefail
 
 SRC_IMAGES="{src_images}"
 DST_IMAGES="{dst_images}"
+SPARSE_DIR="{sparse_dir}"
 WORKER="{worker_path}"
 MANIFEST_OUT="{manifest_path}"
 SEEDVR2_REPO="${{SEEDVR2_REPO:-/opt/SeedVR2}}"
@@ -374,6 +419,7 @@ python3 "$WORKER" \\
   --src-images "$SRC_IMAGES" \\
   --dst-images "$DST_IMAGES" \\
   --manifest-out "$MANIFEST_OUT" \\
+  --sparse-dir "$SPARSE_DIR" \\
   --seedvr2-repo "$SEEDVR2_REPO" \\
   --seedvr2-python "$SEEDVR2_PYTHON" \\
   --model-dir "$SEEDVR2_MODEL_DIR" \\
@@ -397,6 +443,7 @@ def run_seedvr2_restore(
     out_dir.mkdir(parents=True, exist_ok=True)
     src_images = workdir / "01_ingest" / "images"
     dst_images = out_dir / "images"
+    sparse_dir = workdir / "03_poses" / "sparse" / "0"
     manifest_path = out_dir / "restore_manifest.json"
     worker_path = out_dir / "seedvr2_worker.py"
     launch_script = out_dir / "run_seedvr2.sh"
@@ -408,6 +455,7 @@ def run_seedvr2_restore(
         SEEDVR2_LAUNCH_SCRIPT.format(
             src_images=src_images,
             dst_images=dst_images,
+            sparse_dir=sparse_dir,
             worker_path=worker_path,
             manifest_path=manifest_path,
             dit_model=p.seedvr2_model,

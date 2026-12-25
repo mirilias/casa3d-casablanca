@@ -859,12 +859,17 @@ def _build_sfm_script(zone: ZoneConfig, workdir: Path) -> str:
 
     lines.extend(
         [
-            "# Merge disconnected submodels (e.g. aerial drone component sparse/1 into street sparse/0) if any",
+            "# Merge disconnected submodels only if model_merger actually increases registered image count",
+            "# (COLMAP 4.2.1 model_merger can return exit code 0 even after printing '=> Merge failed')",
             'if [ -d "$SPARSE_DIR/0" ] && [ -d "$SPARSE_DIR/1" ]; then',
             '  echo ">>> [MERGE] Multiple SfM components detected — attempting colmap model_merger"',
-            '  mkdir -p "$POSE_DIR/sparse_merged"',
+            '  rm -rf "$POSE_DIR/sparse_merged" && mkdir -p "$POSE_DIR/sparse_merged"',
             '  if colmap model_merger --input_path1 "$SPARSE_DIR/0" --input_path2 "$SPARSE_DIR/1" --output_path "$POSE_DIR/sparse_merged"; then',
-            '    colmap bundle_adjuster --input_path "$POSE_DIR/sparse_merged" --output_path "$SPARSE_DIR/0"',
+            '    if python3 - "$SPARSE_DIR/0" "$POSE_DIR/sparse_merged" <<\'PY\'\nimport sys, pycolmap\nn0 = pycolmap.Reconstruction(sys.argv[1]).num_reg_images()\nnm = pycolmap.Reconstruction(sys.argv[2]).num_reg_images()\nprint(f"[MERGE] sparse/0={n0} imgs vs sparse_merged={nm} imgs")\nsys.exit(0 if nm > n0 else 1)\nPY\n    then',
+            '      colmap bundle_adjuster --input_path "$POSE_DIR/sparse_merged" --output_path "$SPARSE_DIR/0"',
+            "    else",
+            '      echo ">>> [MERGE] Merge did not increase registered images; preserving original sparse/0"',
+            "    fi",
             "  fi",
             "fi",
             "",

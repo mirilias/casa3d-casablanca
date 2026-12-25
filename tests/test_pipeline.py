@@ -990,6 +990,7 @@ class TestCasa3DPipeline(unittest.TestCase):
             sfm_sh = (work / "03_poses" / "run_sfm_glomap.sh").read_text(encoding="utf-8")
             self.assertIn("ALIGNED_TO_Z_UP=0", sfm_sh)
             self.assertIn("ydown_to_zup_fallback.json", sfm_sh)
+            self.assertIn("num_reg_images()", sfm_sh)
 
             # 4. Pure-Python apply_sim3_to_colmap_sparse removes stale COLMAP 4.x frames.bin/rigs.bin sidecars
             sparse_dir = Path(tmp) / "sparse_sidecars"
@@ -1023,7 +1024,7 @@ class TestCasa3DPipeline(unittest.TestCase):
             self.assertAlmostEqual(py, 5.0, places=5)
             self.assertAlmostEqual(pz, 10.0, places=5)
 
-            # 5. Stage 3.5 SeedVR2: strict CFR + even dims + persistent --model_dir
+            # 5. Stage 3.5 SeedVR2: strict CFR + even dims + persistent --model_dir + sparse/0 filter
             run_seedvr2_restore(twin, work, dry_run=True)
             s3b_py = work / "03b_restored_images" / "seedvr2_worker.py"
             py_compile.compile(str(s3b_py), doraise=True)
@@ -1033,9 +1034,12 @@ class TestCasa3DPipeline(unittest.TestCase):
             self.assertIn("w_even", s3b_src)
             self.assertIn("h_even", s3b_src)
             self.assertIn("--model_dir", s3b_src)
+            self.assertIn("def _load_registered_images(", s3b_src)
+            self.assertIn("--sparse-dir", s3b_src)
             s3b_sh = (work / "03b_restored_images" / "run_seedvr2.sh").read_text(encoding="utf-8")
             self.assertIn("SEEDVR2_MODEL_DIR", s3b_sh)
             self.assertIn("--model-dir", s3b_sh)
+            self.assertIn("--sparse-dir", s3b_sh)
 
             # 6. Stage 4: stale images_2/images_4 cache clear + resume_ckpt strategy_state re-init
             run_train_3dgut(twin, work, dry_run=True)
