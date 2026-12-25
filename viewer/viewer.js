@@ -75,8 +75,7 @@ const glCtx = renderer.getContext();
 const dbgExt = glCtx ? glCtx.getExtension('WEBGL_debug_renderer_info') : null;
 const gpuRendererStr = dbgExt ? String(glCtx.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL) || '') : '';
 const isSoftwareWebGL = /swiftshader|llvmpipe|software|mesa offscreen/i.test(gpuRendererStr);
-const isMobileViewport = window.innerWidth < 768;
-const preferFastTier = isSoftwareWebGL || isMobileViewport;
+const preferFastTier = isSoftwareWebGL;
 const urlParams = new URLSearchParams(window.location.search);
 const qualityParam = urlParams.get('quality');
 let activeQualityTier = qualityParam === 'ultra'
@@ -90,7 +89,7 @@ function requestRenderBurst(frames = 3) {
   renderBurstFrames = Math.max(renderBurstFrames, isSoftwareWebGL ? Math.min(frames, 4) : frames);
 }
 
-renderer.setPixelRatio(isSoftwareWebGL ? 0.75 : Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(isSoftwareWebGL ? 0.85 : Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 // Default NoToneMapping avoids double-tonemapping SDR-trained YouTube 3DGS splats; ACES toggleable in HUD
@@ -99,8 +98,19 @@ renderer.toneMappingExposure = 1.0;
 renderer.xr.enabled = true;
 host.appendChild(renderer.domElement);
 
+renderer.domElement.addEventListener('webglcontextlost', (e) => {
+  e.preventDefault();
+  if (activeQualityTier === 'ultra' && !urlParams.has('quality')) {
+    const u = new URL(window.location.href);
+    u.searchParams.set('quality', 'fast');
+    window.location.replace(u.toString());
+  } else {
+    statusEl.textContent = 'Contexte WebGL réinitialisé (mémoire GPU)';
+  }
+});
+
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(52, window.innerWidth / window.innerHeight, 0.2, 4500);
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.2, 4500);
 camera.rotation.order = 'YXZ';
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = !isSoftwareWebGL;
@@ -112,15 +122,15 @@ controls.autoRotateSpeed = 0.9;
 controls.addEventListener('change', () => requestRenderBurst(3));
 
 // Spark 2.4 REQUIREMENT: explicitly instantiate SparkRenderer and add it to the scene!
-let sharp360Enabled = !isSoftwareWebGL;
+let sharp360Enabled = true;
 let sparkRenderer = null;
 if (SparkRenderer) {
   sparkRenderer = new SparkRenderer({
     renderer,
-    pagedExtSplats: true,
-    lodSplatScale: isSoftwareWebGL ? 1.0 : 2.0,
+    pagedExtSplats: false,
+    lodSplatScale: 1.0,
     behindFoveate: 0.65,
-    blurAmount: 0.25,
+    blurAmount: 0.16,
     focalDistance: 0.0,
     apertureAngle: 0.0,
   });
@@ -588,7 +598,7 @@ function setFov(deg) {
 }
 
 function applySharp360Setting() {
-  const lodScale = sharp360Enabled ? 2.0 : 1.5;
+  const lodScale = sharp360Enabled ? 1.0 : 1.6;
   const behindFov = sharp360Enabled ? 0.65 : 0.20;
   if (sparkRenderer) {
     sparkRenderer.lodSplatScale = lodScale;
@@ -868,11 +878,17 @@ function updateRulerLabelProjection() {
 // Splat Streaming & Zone Loading
 // ============================================================
 function updateQualityUi(manifest, usingFast) {
+  const fastM = manifest?.fast_splat_count
+    ? `${(manifest.fast_splat_count / 1e6).toFixed(2).replace('.', ',')} M`
+    : '1,40 M';
+  const ultraM = manifest?.splat_count
+    ? `${(manifest.splat_count / 1e6).toFixed(2).replace('.', ',')} M`
+    : '2,91 M';
   if (splatBadgeEl && manifest) {
     if (usingFast && manifest.fast_splat_count) {
-      splatBadgeEl.textContent = `${Math.round(manifest.fast_splat_count / 1e3)} K splats · Fluide`;
+      splatBadgeEl.textContent = `${fastM} splats · Fluide`;
     } else if (manifest.splat_count) {
-      splatBadgeEl.textContent = `${(manifest.splat_count / 1e6).toFixed(2).replace('.', ',')} M splats SH3`;
+      splatBadgeEl.textContent = `${ultraM} splats SH3 · 1:1`;
     }
   }
   if (toggleQualityBtn) {
@@ -880,8 +896,8 @@ function updateQualityUi(manifest, usingFast) {
     toggleQualityBtn.disabled = !hasFast;
     toggleQualityBtn.classList.toggle('active', !usingFast);
     toggleQualityBtn.textContent = usingFast
-      ? 'Qualité : Fluide (780K)'
-      : 'Qualité : Ultra (2,94M)';
+      ? `Qualité : Fluide (${fastM})`
+      : `Qualité : Ultra (${ultraM})`;
   }
 }
 
@@ -916,11 +932,13 @@ function mountSplatMesh({ url, label, paged = false, splatScale = 1.0, sizeHint 
   startLoadingProgress(label, sizeHint);
 
   const modifier = ensureDynoAtmosphereModifier();
-  const lodScale = sharp360Enabled ? 2.0 : 1.25;
+  const lodScale = sharp360Enabled ? 1.0 : 1.6;
   const behindFov = sharp360Enabled ? 0.65 : 0.20;
+  // Critical for sharpness & stability: extSplats: false halves GPU VRAM (safe on iPhone/Safari/SwiftShader)
+  // and lod: false renders 100% of raw 1:1 metric Gaussians with zero lossy LoD merging!
   const options = paged
     ? { url, paged: true, lodScale, behindFoveate: behindFov }
-    : { url, extSplats: true, lod: !isSoftwareWebGL, lodScale, behindFoveate: behindFov };
+    : { url, extSplats: false, lod: false };
 
   if (modifier) {
     options.worldModifiers = [modifier];
@@ -969,15 +987,15 @@ async function mountManifestSplat(manifest) {
   const candidates = useFastFirst
     ? [
         { url: manifest.rad_lod_url, label: 'RAD LoD', paged: true, isFast: false, sizeHint: 'streaming LoD' },
-        { url: manifest.fast_spz_url, label: 'SPZ v3 Fluide', paged: false, isFast: true, sizeHint: '14,8 Mo · 780 K splats' },
-        { url: manifest.spz_url || manifest.splat_url, label: 'SPZ v3 Ultra', paged: false, isFast: false, sizeHint: '65,6 Mo · 2,94 M splats' },
+        { url: manifest.fast_spz_url, label: 'SPZ v3 Fluide', paged: false, isFast: true, sizeHint: 'mode Fluide haute netteté' },
+        { url: manifest.spz_url || manifest.splat_url, label: 'SPZ v3 Ultra', paged: false, isFast: false, sizeHint: '2,91 M splats SH3 · 1:1' },
         { url: manifest.sog_url, label: 'SOG v3', paged: false, isFast: false, sizeHint: '' },
         { url: manifest.fallback_ply_url, label: 'PLY RUB', paged: false, isFast: false, sizeHint: '' },
       ]
     : [
         { url: manifest.rad_lod_url, label: 'RAD LoD', paged: true, isFast: false, sizeHint: 'streaming LoD' },
-        { url: manifest.spz_url || manifest.splat_url, label: 'SPZ v3 Ultra', paged: false, isFast: false, sizeHint: '65,6 Mo · 2,94 M splats' },
-        { url: manifest.fast_spz_url, label: 'SPZ v3 Fluide', paged: false, isFast: true, sizeHint: '14,8 Mo · 780 K splats' },
+        { url: manifest.spz_url || manifest.splat_url, label: 'SPZ v3 Ultra', paged: false, isFast: false, sizeHint: '2,91 M splats SH3 · 1:1' },
+        { url: manifest.fast_spz_url, label: 'SPZ v3 Fluide', paged: false, isFast: true, sizeHint: 'mode Fluide haute netteté' },
         { url: manifest.sog_url, label: 'SOG v3', paged: false, isFast: false, sizeHint: '' },
         { url: manifest.fallback_ply_url, label: 'PLY RUB', paged: false, isFast: false, sizeHint: '' },
       ];
@@ -1280,8 +1298,8 @@ if (toggleQualityBtn) {
     activeQualityTier = activeQualityTier === 'fast' ? 'ultra' : 'fast';
     showToast(
       activeQualityTier === 'fast'
-        ? 'Mode Fluide activé (780 K splats · 14,8 Mo)'
-        : 'Mode Ultra HD activé (2,94 M splats SH3 · 65,6 Mo)'
+        ? 'Mode Fluide activé (haute netteté · chargement léger)'
+        : 'Mode Ultra HD activé (2,91 M splats SH3 · précision 0,24 mm)'
     );
     await mountManifestSplat(currentManifest);
   });

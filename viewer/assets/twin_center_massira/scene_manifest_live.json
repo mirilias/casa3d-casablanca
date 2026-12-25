@@ -3,9 +3,9 @@
   "name": "Twin Center → Bd Al Massira Al Khadra",
   "district": "Maarif / Anfa, Casablanca",
   "coordinate_frame": "rub_y_up",
-  "splat_scale": 45.0,
-  "splat_count": 2935661,
-  "fast_splat_count": 780042,
+  "splat_scale": 1.0,
+  "splat_count": 2910247,
+  "fast_splat_count": 1440631,
   "corridor_length_m": 450.0,
   "corridor_width_m": 90.0,
   "origin_wgs84": {
@@ -27,51 +27,51 @@
       "id": "twin_hero",
       "name": "Twin Center",
       "subtitle": "Carrefour Zerktouni × Massira",
-      "position_rub": [11.5, 4.6, -156.0],
-      "target_rub": [11.5, 25.5, -218.0],
-      "position_enu": [11.5, 156.0, 4.6],
-      "target_enu": [11.5, 218.0, 25.5],
-      "fov": 56.0
+      "position_rub": [0.5, 2.6, -142.0],
+      "target_rub": [14.5, 19.5, -218.0],
+      "position_enu": [0.5, 142.0, 2.6],
+      "target_enu": [14.5, 218.0, 19.5],
+      "fov": 48.0
     },
     {
       "id": "onomo_corner",
       "name": "ONOMO & Massira",
       "subtitle": "Façade architecturale & palmiers",
-      "position_rub": [11.0, 4.4, 240.0],
-      "target_rub": [17.0, 9.5, 165.0],
-      "position_enu": [11.0, -240.0, 4.4],
-      "target_enu": [17.0, -165.0, 9.5],
-      "fov": 54.0
+      "position_rub": [11.5, 2.8, 236.0],
+      "target_rub": [19.5, 9.5, 175.0],
+      "position_enu": [11.5, -236.0, 2.8],
+      "target_enu": [19.5, -175.0, 9.5],
+      "fov": 50.0
     },
     {
       "id": "massira_walk",
       "name": "Palmiers Piéton",
       "subtitle": "Promenade trottoir Bd Al Massira",
-      "position_rub": [19.0, 3.8, 128.0],
-      "target_rub": [19.5, 8.8, 22.0],
-      "position_enu": [19.0, -128.0, 3.8],
-      "target_enu": [19.5, -22.0, 8.8],
-      "fov": 56.0
+      "position_rub": [17.5, 2.4, 118.0],
+      "target_rub": [18.5, 7.0, 20.0],
+      "position_enu": [17.5, -118.0, 2.4],
+      "target_enu": [18.5, -20.0, 7.0],
+      "fov": 52.0
     },
     {
       "id": "mairie_overview",
-      "name": "Vue Mairie",
-      "subtitle": "Panorama oblique du carrefour",
-      "position_rub": [44.0, 26.0, -96.0],
-      "target_rub": [9.0, 16.0, -202.0],
-      "position_enu": [44.0, 96.0, 26.0],
-      "target_enu": [9.0, 202.0, 16.0],
-      "fov": 48.0
+      "name": "Vue Carrefour",
+      "subtitle": "Perspective urbaine surélevée",
+      "position_rub": [13.5, 7.8, -118.0],
+      "target_rub": [11.5, 20.0, -212.0],
+      "position_enu": [13.5, 118.0, 7.8],
+      "target_enu": [11.5, 212.0, 20.0],
+      "fov": 52.0
     },
     {
       "id": "corridor_aerial",
-      "name": "Corridor Global",
-      "subtitle": "Perspective complète 450 m",
-      "position_rub": [52.0, 32.0, 230.0],
-      "target_rub": [18.0, 10.0, -40.0],
-      "position_enu": [52.0, -230.0, 32.0],
-      "target_enu": [18.0, 40.0, 10.0],
-      "fov": 46.0
+      "name": "Perspective Massira",
+      "subtitle": "Axe complet 450 m vers Twin Center",
+      "position_rub": [14.5, 7.5, 218.0],
+      "target_rub": [14.0, 12.0, -40.0],
+      "position_enu": [14.5, -218.0, 7.5],
+      "target_enu": [14.0, 40.0, 12.0],
+      "fov": 48.0
     }
   ],
   "chajarati_trees": [
