@@ -1,56 +1,49 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="fr">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Casa3D × Chajarati — Jumeau Numérique 3D de Casablanca (Twin Center &amp; Bd Al Massira)</title>
-  <meta name="description" content="Exploration volumétrique 3D Gaussian Splatting temps réel du Carrefour Twin Center et Boulevard Al Massira Al Khadra à Casablanca, propulsée par Spark 2.4 et Chajarati." />
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1220'/%3E%3Cpath d='M18 48V18l10-4v34H18zm18 0V14l10 4v30H36z' fill='%2338bdf8'/%3E%3Ccircle cx='32' cy='48' r='5' fill='%2310b981'/%3E%3C/svg%3E" />
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Casablanca 3D — Jumeau Numérique Hybride Twin Center × Chajarati</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230ea5e9'/%3E%3Crect x='14' y='14' width='14' height='36' rx='2' fill='%23ffffff'/%3E%3Crect x='36' y='14' width='14' height='36' rx='2' fill='%23ffffff'/%3E%3Crect x='10' y='44' width='44' height='8' rx='2' fill='%2310b981'/%3E%3C/svg%3E" />
   <style>
     :root {
-      --bg: #0b111c;
-      --glass: rgba(12, 17, 26, 0.74);
-      --glass-strong: rgba(12, 17, 26, 0.88);
-      --glass-hover: rgba(30, 41, 59, 0.86);
-      --border: rgba(255, 255, 255, 0.13);
-      --border-strong: rgba(255, 255, 255, 0.24);
+      --glass: rgba(10, 15, 24, 0.72);
+      --glass-strong: rgba(10, 15, 24, 0.90);
+      --border: rgba(255, 255, 255, 0.14);
+      --border-strong: rgba(255, 255, 255, 0.28);
       --text: #f8fafc;
       --muted: #94a3b8;
       --ocean: #0ea5e9;
       --ocean-soft: rgba(14, 165, 233, 0.22);
       --emerald: #10b981;
-      --emerald-soft: rgba(16, 185, 129, 0.22);
+      --emerald-soft: rgba(16, 185, 129, 0.20);
       --amber: #f59e0b;
-      --amber-soft: rgba(245, 158, 11, 0.22);
-      --rose: #f43f5e;
+      --amber-soft: rgba(245, 158, 11, 0.20);
       --radius-lg: 16px;
-      --radius-md: 11px;
+      --radius-md: 12px;
       --radius-pill: 999px;
-      --shadow: 0 18px 48px rgba(0, 0, 0, 0.42);
+      --shadow: 0 18px 44px rgba(0, 0, 0, 0.42);
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
       width: 100%; height: 100%; overflow: hidden;
-      background: var(--bg); color: var(--text);
-      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background: #0e1522; color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', Roboto, sans-serif;
       -webkit-font-smoothing: antialiased;
-      touch-action: none;
+      user-select: none;
     }
 
     #canvas-host { position: fixed; inset: 0; z-index: 1; }
+    #overlay-layer { position: fixed; inset: 0; z-index: 4; pointer-events: none; overflow: hidden; }
 
-    /* Projected 3D Chajarati Pins & Ruler Labels Layer */
-    #overlay-layer {
-      position: fixed; inset: 0; z-index: 4; pointer-events: none; overflow: hidden;
-    }
-
+    /* Projected 3D Chajarati Pins */
     .tree-pin {
       position: absolute; transform: translate(-50%, -100%);
       pointer-events: auto; cursor: pointer;
       display: inline-flex; align-items: center; gap: 6px;
-      padding: 5px 10px 5px 7px; border-radius: var(--radius-pill);
-      background: rgba(10, 15, 24, 0.82); backdrop-filter: blur(10px);
+      padding: 4px 10px 4px 7px; border-radius: var(--radius-pill);
+      background: rgba(10, 15, 24, 0.84); backdrop-filter: blur(10px);
       border: 1px solid rgba(255, 255, 255, 0.22);
       color: var(--text); font-size: 11px; font-weight: 600;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
@@ -58,9 +51,9 @@
       white-space: nowrap;
     }
     .tree-pin:hover, .tree-pin.selected {
-      transform: translate(-50%, -106%) scale(1.06);
+      transform: translate(-50%, -108%) scale(1.06);
       background: rgba(15, 23, 42, 0.96);
-      border-color: rgba(255, 255, 255, 0.5);
+      border-color: rgba(255, 255, 255, 0.55);
       z-index: 6;
     }
     .tree-pin .dot {
@@ -71,20 +64,20 @@
     .tree-pin[data-status="arroser"] .dot { background: var(--ocean); }
     .tree-pin[data-status="elaguer"] .dot { background: var(--amber); }
     .tree-pin.compact {
-      padding: 4px; gap: 0; border-radius: 50%; opacity: 0.85;
+      padding: 4px; gap: 0; border-radius: 50%; opacity: 0.86;
       background: rgba(10, 15, 24, 0.72);
     }
     .tree-pin.compact span:not(.dot) { display: none; }
     .tree-pin.compact:hover {
-      padding: 5px 10px 5px 7px; gap: 6px; border-radius: var(--radius-pill); opacity: 1;
+      padding: 4px 10px 4px 7px; gap: 6px; border-radius: var(--radius-pill); opacity: 1;
     }
     .tree-pin.compact:hover span:not(.dot) { display: inline; }
 
     .ruler-label {
       position: absolute; transform: translate(-50%, -50%);
       padding: 4px 10px; border-radius: var(--radius-pill);
-      background: rgba(14, 165, 233, 0.92); color: #04131f;
-      font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 700;
+      background: rgba(14, 165, 233, 0.94); color: #04131f;
+      font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace; font-size: 12px; font-weight: 700;
       box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
       white-space: nowrap;
     }
@@ -94,7 +87,7 @@
       position: fixed; inset: 0; z-index: 30;
       display: flex; flex-direction: column; align-items: center; justify-content: center;
       background: radial-gradient(circle at 50% 35%, rgba(18, 34, 58, 0.94), rgba(8, 12, 20, 0.98));
-      transition: opacity 0.45s ease, visibility 0.45s ease;
+      transition: opacity 0.38s ease, visibility 0.38s ease;
       padding: 24px; text-align: center;
     }
     #loading-curtain.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
@@ -102,54 +95,46 @@
       font-size: 11px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase;
       color: var(--ocean); margin-bottom: 10px;
     }
-    .loader-title {
-      font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 8px;
-    }
-    .loader-sub { font-size: 13px; color: var(--muted); max-width: 420px; line-height: 1.5; margin-bottom: 22px; }
+    .loader-title { font-size: 23px; font-weight: 700; letter-spacing: -0.02em; margin-bottom: 8px; }
+    .loader-sub { font-size: 13px; color: var(--muted); max-width: 440px; line-height: 1.5; margin-bottom: 20px; }
     .loader-bar-wrap {
       width: min(320px, 82vw); height: 4px; border-radius: 999px;
       background: rgba(255, 255, 255, 0.12); overflow: hidden; margin-bottom: 10px;
     }
     .loader-bar-fill {
-      width: 18%; height: 100%; border-radius: 999px;
+      width: 24%; height: 100%; border-radius: 999px;
       background: linear-gradient(90deg, var(--ocean), var(--emerald));
-      transition: width 0.25s ease;
+      transition: width 0.22s ease;
     }
-    .loader-status { font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--muted); }
+    .loader-status { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--muted); }
 
-    /* Top Brand Bar */
+    /* Top Brand Pill */
     .brand-pill {
-      position: fixed; top: 16px; left: 16px; z-index: 12;
-      display: flex; align-items: center; gap: 12px;
-      padding: 10px 14px; border-radius: var(--radius-lg);
+      position: fixed; top: max(14px, env(safe-area-inset-top)); left: 16px; z-index: 12;
+      display: flex; align-items: center; gap: 11px;
+      padding: 9px 14px; border-radius: var(--radius-lg);
       background: var(--glass); backdrop-filter: blur(18px) saturate(140%);
       border: 1px solid var(--border); box-shadow: var(--shadow);
       transition: opacity 0.25s ease, transform 0.25s ease;
     }
     .brand-icon {
-      width: 34px; height: 34px; border-radius: 10px; flex-shrink: 0;
-      background: linear-gradient(145deg, rgba(14, 165, 233, 0.22), rgba(16, 185, 129, 0.22));
-      border: 1px solid rgba(255, 255, 255, 0.14);
+      width: 32px; height: 32px; border-radius: 10px; flex-shrink: 0;
+      background: linear-gradient(145deg, rgba(14, 165, 233, 0.28), rgba(16, 185, 129, 0.26));
+      border: 1px solid rgba(255, 255, 255, 0.16);
       display: grid; place-items: center; font-size: 16px;
     }
-    .brand-pill h1 {
-      font-size: 14px; font-weight: 700; letter-spacing: -0.015em; line-height: 1.2;
-    }
-    .brand-meta {
-      font-size: 11px; color: var(--muted); margin-top: 2px;
-      display: flex; align-items: center; gap: 6px;
-    }
+    .brand-pill h1 { font-size: 14px; font-weight: 700; letter-spacing: -0.015em; line-height: 1.2; white-space: nowrap; }
+    .brand-meta { font-size: 11px; color: var(--muted); margin-top: 2px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
     .brand-meta .sep { opacity: 0.4; }
 
     /* Top-Right Interactive Mairie × Chajarati Toolbar */
     .top-actions {
-      position: fixed; top: 16px; right: 16px; z-index: 12;
-      display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end;
-      max-width: calc(100vw - 320px);
+      position: fixed; top: max(14px, env(safe-area-inset-top)); right: 16px; z-index: 12;
+      display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; justify-content: flex-end;
       transition: opacity 0.25s ease, transform 0.25s ease;
     }
     .pill-group {
-      display: inline-flex; align-items: center; gap: 4px;
+      display: inline-flex; align-items: center; gap: 3px;
       padding: 4px; border-radius: var(--radius-pill);
       background: var(--glass); backdrop-filter: blur(18px) saturate(140%);
       border: 1px solid var(--border); box-shadow: var(--shadow);
@@ -157,20 +142,16 @@
     .chip-btn {
       appearance: none; border: 1px solid transparent; background: transparent;
       color: var(--text); font-family: inherit; font-size: 12px; font-weight: 500;
-      padding: 7px 12px; border-radius: var(--radius-pill); cursor: pointer;
-      display: inline-flex; align-items: center; gap: 6px;
+      padding: 7px 11px; border-radius: var(--radius-pill); cursor: pointer;
+      display: inline-flex; align-items: center; gap: 5px;
       transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
       white-space: nowrap;
     }
     .chip-btn:hover { background: rgba(255, 255, 255, 0.09); }
-    .chip-btn.active {
-      background: var(--ocean-soft); border-color: rgba(14, 165, 233, 0.48); color: #e0f2fe;
-    }
-    .chip-btn.active-emerald {
-      background: var(--emerald-soft); border-color: rgba(16, 185, 129, 0.5); color: #d1fae5;
-    }
+    .chip-btn.active { background: var(--ocean-soft); border-color: rgba(14, 165, 233, 0.48); color: #e0f2fe; }
+    .chip-btn.active-emerald { background: var(--emerald-soft); border-color: rgba(16, 185, 129, 0.52); color: #d1fae5; }
 
-    /* Chajarati Filter Bar (appears directly below top actions when Chajarati mode is active) */
+    /* Chajarati Filter Bar */
     .chajarati-bar {
       position: fixed; top: 68px; right: 16px; z-index: 11;
       display: none; align-items: center; gap: 6px; flex-wrap: wrap;
@@ -185,21 +166,19 @@
       padding: 4px 10px; border-radius: var(--radius-pill); cursor: pointer; transition: 0.15s ease;
     }
     .filter-pill:hover { color: var(--text); border-color: var(--border-strong); }
-    .filter-pill.active { color: var(--text); background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.35); }
+    .filter-pill.active { color: var(--text); background: rgba(255, 255, 255, 0.15); border-color: rgba(255, 255, 255, 0.35); }
 
-    /* Chajarati Tree Fiche Slide-Over Card */
+    /* Chajarati Tree & Tree Pit Fiche Card */
     .tree-card {
-      position: fixed; top: 116px; right: 16px; width: 310px; z-index: 13;
+      position: fixed; top: 116px; right: 16px; width: 326px; z-index: 13;
       background: var(--glass-strong); backdrop-filter: blur(20px) saturate(140%);
       border: 1px solid var(--border); border-radius: var(--radius-lg);
-      padding: 16px; box-shadow: var(--shadow);
-      display: none; flex-direction: column; gap: 12px;
+      padding: 15px; box-shadow: var(--shadow);
+      display: none; flex-direction: column; gap: 10px;
     }
     .tree-card.visible { display: flex; }
     .tree-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-    .tree-id {
-      font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--emerald); font-weight: 600;
-    }
+    .tree-id { font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: var(--emerald); font-weight: 600; }
     .tree-name { font-size: 15px; font-weight: 700; margin-top: 2px; }
     .tree-latin { font-size: 12px; font-style: italic; color: var(--muted); }
     .close-icon {
@@ -215,62 +194,66 @@
     .status-chip.sain { background: var(--emerald-soft); color: #6ee7b7; }
     .status-chip.arroser { background: var(--ocean-soft); color: #7dd3fc; }
     .status-chip.elaguer { background: var(--amber-soft); color: #fcd34d; }
-    .tree-metrics {
-      display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
-    }
+    .tree-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
     .metric-box {
-      background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 10px; padding: 8px 10px;
+      background: rgba(255, 255, 255, 0.045); border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 10px; padding: 7px 9px;
     }
-    .metric-k { font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
-    .metric-v { font-size: 13px; font-weight: 600; margin-top: 3px; }
+    .metric-k { font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+    .metric-v { font-size: 12.5px; font-weight: 600; margin-top: 2px; }
+    .card-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
     .cta-btn {
-      width: 100%; border: none; border-radius: 10px; padding: 9px 12px;
+      width: 100%; border: none; border-radius: 10px; padding: 9px 10px;
       font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
       background: var(--emerald); color: #041d15; transition: opacity 0.15s ease;
     }
     .cta-btn:hover { opacity: 0.9; }
+    .cta-secondary {
+      width: 100%; border: 1px solid rgba(14, 165, 233, 0.45); border-radius: 10px; padding: 9px 10px;
+      font-family: inherit; font-size: 12px; font-weight: 600; cursor: pointer;
+      background: var(--ocean-soft); color: #e0f2fe; transition: background 0.15s ease;
+    }
+    .cta-secondary:hover { background: rgba(14, 165, 233, 0.34); }
 
-    /* Bottom-Center Floating Camera Dock ("Visite Mairie") */
+    /* Bottom-Center Floating Camera Dock */
     .camera-dock {
-      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 12;
-      display: flex; align-items: center; gap: 5px;
+      position: fixed; bottom: max(14px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); z-index: 12;
+      display: flex; align-items: center; gap: 4px;
       padding: 5px 6px; border-radius: var(--radius-pill);
       background: var(--glass); backdrop-filter: blur(18px) saturate(140%);
       border: 1px solid var(--border); box-shadow: var(--shadow);
-      max-width: calc(100vw - 24px); overflow-x: auto; scrollbar-width: none;
+      max-width: calc(100vw - 20px); overflow-x: auto; scrollbar-width: none;
       transition: opacity 0.25s ease, transform 0.25s ease;
     }
     .camera-dock::-webkit-scrollbar { display: none; }
     .dock-sep { width: 1px; height: 20px; background: var(--border); margin: 0 2px; flex-shrink: 0; }
-    #preset-buttons { display: inline-flex; align-items: center; gap: 4px; }
+    #preset-buttons { display: inline-flex; align-items: center; gap: 3px; }
     #preset-buttons button {
       appearance: none; border: 1px solid transparent; background: transparent;
       color: var(--text); font-family: inherit; font-size: 12px; font-weight: 500;
-      padding: 7px 13px; border-radius: var(--radius-pill); cursor: pointer;
+      padding: 7px 12px; border-radius: var(--radius-pill); cursor: pointer;
       white-space: nowrap; transition: 0.16s ease;
     }
     #preset-buttons button:hover { background: rgba(255, 255, 255, 0.1); }
     #preset-buttons button.active {
-      background: rgba(255, 255, 255, 0.16); border-color: rgba(255, 255, 255, 0.28);
-      font-weight: 600;
+      background: rgba(255, 255, 255, 0.17); border-color: rgba(255, 255, 255, 0.30); font-weight: 600;
     }
 
-    /* Collapsible Cinema Settings Drawer (starts hidden so 95% of viewport is pure 3D!) */
+    /* Collapsible Cinema Settings Drawer */
     .hud {
-      position: fixed; top: 76px; left: 16px; width: 306px; max-height: calc(100vh - 156px);
+      position: fixed; top: 72px; left: 16px; width: 312px; max-height: calc(100vh - 150px);
       overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.2) transparent;
       background: var(--glass-strong); backdrop-filter: blur(20px) saturate(140%);
       border: 1px solid var(--border); border-radius: var(--radius-lg);
-      padding: 16px; z-index: 12; box-shadow: var(--shadow);
+      padding: 15px; z-index: 14; box-shadow: var(--shadow);
       transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease;
     }
-    .hud.hidden { transform: translateX(-340px); opacity: 0; pointer-events: none; }
+    .hud.hidden { transform: translateX(-345px); opacity: 0; pointer-events: none; }
     .section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
     .section:first-child { margin-top: 0; padding-top: 0; border-top: none; }
     .label {
       font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.09em;
-      color: var(--muted); margin-bottom: 8px; display: block;
+      color: var(--muted); margin-bottom: 7px; display: block;
     }
     .hud select, .hud button {
       width: 100%; background: rgba(255, 255, 255, 0.06); color: var(--text);
@@ -278,16 +261,11 @@
       font-family: inherit; font-size: 12px; font-weight: 500; cursor: pointer; transition: 0.15s ease;
     }
     .hud button:hover { border-color: var(--border-strong); background: rgba(255, 255, 255, 0.12); }
-    .hud button.active {
-      border-color: rgba(14, 165, 233, 0.55); background: var(--ocean-soft); color: #e0f2fe;
-    }
+    .hud button.active { border-color: rgba(14, 165, 233, 0.55); background: var(--ocean-soft); color: #e0f2fe; }
     .hud button:disabled { opacity: 0.42; cursor: not-allowed; }
     .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     .grid-3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
-    .slider-row {
-      display: flex; align-items: center; gap: 8px; margin-top: 8px;
-      font-size: 11px; color: var(--muted);
-    }
+    .slider-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 11px; color: var(--muted); }
     .slider-row input[type="range"] { flex: 1; accent-color: var(--ocean); cursor: pointer; }
     .hint { font-size: 11px; color: var(--muted); margin-top: 7px; line-height: 1.4; }
     .dropzone {
@@ -297,18 +275,16 @@
     }
     .dropzone.dragover { border-color: var(--amber); color: var(--text); background: var(--amber-soft); }
 
-    /* Telemetry & Restore Button */
+    /* Telemetry & Restore */
     .telemetry {
       position: fixed; bottom: 66px; right: 16px; z-index: 10;
       background: var(--glass); backdrop-filter: blur(14px);
       border: 1px solid var(--border); border-radius: var(--radius-pill);
       padding: 5px 12px; font-size: 11px;
-      font-family: 'JetBrains Mono', monospace; color: var(--muted);
+      font-family: ui-monospace, Menlo, monospace; color: var(--muted);
       transition: opacity 0.25s ease;
     }
-    @media (min-width: 1620px) {
-      .telemetry { bottom: 18px; }
-    }
+    @media (min-width: 1620px) { .telemetry { bottom: 18px; } }
     .telemetry strong { color: var(--text); font-weight: 500; }
 
     .hud-restore {
@@ -321,7 +297,7 @@
     }
     .hud-restore.visible { display: inline-flex; align-items: center; gap: 6px; }
 
-    /* Toast feedback */
+    /* Toast Feedback */
     .toast {
       position: fixed; bottom: 66px; left: 16px; transform: translateY(8px);
       z-index: 25; padding: 8px 14px; border-radius: var(--radius-pill);
@@ -329,27 +305,50 @@
       border: 1px solid var(--border-strong); color: var(--text);
       font-size: 12px; font-weight: 500; box-shadow: var(--shadow);
       opacity: 0; pointer-events: none; transition: opacity 0.2s ease, transform 0.2s ease;
-      white-space: nowrap;
+      white-space: nowrap; max-width: calc(100vw - 32px); overflow: hidden; text-overflow: ellipsis;
     }
     .toast.visible { opacity: 1; transform: translateY(0); }
 
-    /* Zen Mode (H key) */
-    body.zen-ui .brand-pill,
-    body.zen-ui .top-actions,
-    body.zen-ui .camera-dock,
-    body.zen-ui .telemetry,
-    body.zen-ui .chajarati-bar,
-    body.zen-ui .tree-card {
+    /* Zen Mode */
+    body.zen-ui .brand-pill, body.zen-ui .top-actions, body.zen-ui .camera-dock,
+    body.zen-ui .telemetry, body.zen-ui .chajarati-bar, body.zen-ui .tree-card {
       opacity: 0; pointer-events: none;
     }
 
-    @media (max-width: 900px) {
+    /* Ultra-clean Single-Row Mobile iPhone Layout (leaves 90% viewport pure 3D!) */
+    @media (max-width: 820px) {
       .telemetry { display: none; }
       .brand-meta { display: none; }
-      .top-actions { max-width: calc(100vw - 32px); top: 68px; right: 16px; left: 16px; justify-content: flex-start; }
-      .chajarati-bar { top: 118px; right: 16px; left: 16px; }
-      .tree-card { top: auto; bottom: 72px; left: 16px; right: 16px; width: auto; }
-      .hud { top: 118px; left: 16px; right: 16px; width: auto; max-height: calc(100vh - 200px); }
+      .brand-pill {
+        top: max(10px, env(safe-area-inset-top)); left: 10px;
+        padding: 6px 10px; gap: 7px; border-radius: var(--radius-pill);
+      }
+      .brand-icon { width: 24px; height: 24px; font-size: 13px; border-radius: 7px; }
+      .brand-pill h1 { font-size: 12.5px; }
+      .brand-pill h1 .brand-sub { display: none; }
+      .top-actions {
+        top: max(10px, env(safe-area-inset-top)); right: 10px; gap: 5px;
+      }
+      .pill-group { padding: 3px; gap: 2px; }
+      .chip-btn { padding: 6px 8px; font-size: 11.5px; }
+      .chip-btn .btn-lbl { display: none; }
+      .nav-pill-group { display: none; }
+      .chajarati-bar {
+        top: calc(max(10px, env(safe-area-inset-top)) + 46px);
+        left: 10px; right: 10px; justify-content: center;
+      }
+      .tree-card {
+        top: auto; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 56px);
+        left: 10px; right: 10px; width: auto; padding: 13px; gap: 8px;
+      }
+      .hud {
+        top: calc(max(10px, env(safe-area-inset-top)) + 48px);
+        left: 10px; right: 10px; width: auto; max-height: calc(100vh - 135px);
+      }
+      .toast {
+        bottom: calc(max(14px, env(safe-area-inset-bottom)) + 56px);
+        left: 10px; right: 10px; text-align: center;
+      }
     }
   </style>
   <script type="importmap">
@@ -368,57 +367,59 @@
 
   <!-- Cinema Loading Curtain -->
   <div id="loading-curtain">
-    <div class="loader-mark">CASA3D · SPARK 2.4 · ONLINE-MAX</div>
+    <div class="loader-mark">CASA3D × CHAJARATI · JUMEAU NUMÉRIQUE LOD3</div>
     <div class="loader-title">Casablanca — Twin Center &amp; Bd Al Massira</div>
-    <p class="loader-sub">Chargement du jumeau numérique photoréaliste (2,91 M Gaussian Splats SH3 · échelle 1:1)</p>
+    <p class="loader-sub">Initialisation du jumeau numérique architectural 3D (1:1 · 20 arbres &amp; fosses Chajarati · 60 FPS)</p>
     <div class="loader-bar-wrap"><div class="loader-bar-fill" id="loader-fill"></div></div>
-    <div class="loader-status" id="loader-status">Initialisation du moteur Spark 2.4…</div>
+    <div class="loader-status" id="loader-status">Préparation des façades PBR &amp; fosses 3D…</div>
   </div>
 
   <!-- Zen Restore Button -->
-  <button id="restore-hud" class="hud-restore" title="Afficher l'interface (H)">☰ Afficher l'interface (H)</button>
+  <button id="restore-hud" class="hud-restore" title="Touche H">☰ Afficher l'interface</button>
 
   <!-- Minimal Top-Left Brand Pill -->
   <header class="brand-pill">
     <div class="brand-icon" aria-hidden="true">🏙️</div>
     <div>
-      <h1>Casablanca 3D · Twin Center</h1>
+      <h1>Casa 3D<span class="brand-sub"> · Twin Center</span></h1>
       <div class="brand-meta">
-        <span id="splat-badge">2,94 M splats SH3</span>
+        <span id="splat-badge">Jumeau Hybride LOD3 · 1:1</span>
         <span class="sep">·</span>
         <span>Maarif × Anfa</span>
       </div>
     </div>
   </header>
 
-  <!-- Top-Right Interactive Mairie × Chajarati Bar -->
+  <!-- Top-Right Interactive Mairie × Chajarati Toolbar (Single Compact Row on iPhone!) -->
   <nav class="top-actions" aria-label="Actions interactives">
     <div class="pill-group">
-      <button id="toggle-chajarati" class="chip-btn" title="Afficher les palmiers & fiches Chajarati en 3D">🌴 Chajarati</button>
-      <button id="toggle-ruler" class="chip-btn" title="Cliquer 2 points au sol pour mesurer en mètres">📏 Mesurer</button>
+      <button id="toggle-chajarati" class="chip-btn active-emerald" title="Afficher les arbres, fosses & fiches Chajarati">🌴<span class="btn-lbl"> Chajarati</span></button>
+      <button id="toggle-ruler" class="chip-btn" title="Cliquer 2 points au sol pour mesurer en mètres">📏<span class="btn-lbl"> Mesurer</span></button>
     </div>
     <div class="pill-group">
       <button data-mood="day" class="chip-btn active" title="Ciel Atlantique Jour">☀️</button>
       <button data-mood="golden" class="chip-btn" title="Golden Hour Casablanca">🌅</button>
-      <button data-mood="night" class="chip-btn" title="Ambiance Nuit">🌙</button>
+      <button data-mood="night" class="chip-btn" title="Ambiance Nuit Illuminée">🌙</button>
     </div>
-    <div class="pill-group">
+    <div class="pill-group nav-pill-group">
       <button data-nav="orbit" class="chip-btn active">Orbite</button>
       <button data-nav="walk360" class="chip-btn">360° Piéton</button>
-      <button id="toggle-settings" class="chip-btn" title="Réglages cinéma & couches">⚙️ Réglages</button>
+    </div>
+    <div class="pill-group">
+      <button id="toggle-settings" class="chip-btn" title="Réglages, mode 360° & couches">⚙️<span class="btn-lbl"> Réglages</span></button>
     </div>
   </nav>
 
   <!-- Chajarati Status Filter Bar -->
   <div id="chajarati-bar" class="chajarati-bar">
-    <span style="font-size:11px;font-weight:600;color:#6ee7b7;margin-right:4px;">Inventaire Chajarati :</span>
-    <button class="filter-pill active" data-tree-filter="all">Tous (7)</button>
+    <span style="font-size:11px;font-weight:600;color:#6ee7b7;margin-right:2px;">Chajarati :</span>
+    <button class="filter-pill active" data-tree-filter="all">Tous (20)</button>
     <button class="filter-pill" data-tree-filter="sain">Sains</button>
     <button class="filter-pill" data-tree-filter="arroser">À arroser</button>
     <button class="filter-pill" data-tree-filter="elaguer">À élaguer</button>
   </div>
 
-  <!-- Chajarati Interactive Tree Fiche Card -->
+  <!-- Chajarati Interactive Tree & Tree Pit Fiche Card -->
   <section id="tree-card" class="tree-card" aria-live="polite">
     <div class="tree-card-head">
       <div>
@@ -428,18 +429,21 @@
       </div>
       <button id="tc-close" class="close-icon" aria-label="Fermer la fiche">✕</button>
     </div>
-    <div id="tc-status" class="status-chip sain">● Sain · Croissance optimale</div>
+    <div id="tc-status" class="status-chip sain">● Sain · Fosse &amp; collet conformes</div>
     <div class="tree-metrics">
-      <div class="metric-box"><div class="metric-k">Hauteur 3D</div><div class="metric-v" id="tc-height">11,4 m</div></div>
-      <div class="metric-box"><div class="metric-k">Tronc (Ø)</div><div class="metric-v" id="tc-trunk">42 cm</div></div>
-      <div class="metric-box"><div class="metric-k">Arrosage</div><div class="metric-v" id="tc-irrigation">Normal</div></div>
-      <div class="metric-box"><div class="metric-k">Dernier élagage</div><div class="metric-v" id="tc-pruning">Oct. 2026</div></div>
+      <div class="metric-box"><div class="metric-k">Hauteur / Tronc</div><div class="metric-v" id="tc-height">11,4 m · Ø 42 cm</div></div>
+      <div class="metric-box"><div class="metric-k">Fosse (1:1)</div><div class="metric-v" id="tc-pit">1,90 m · Grille fonte</div></div>
+      <div class="metric-box"><div class="metric-k">État Fosse / Sol</div><div class="metric-v" id="tc-grate">Intacte · 71 % hum.</div></div>
+      <div class="metric-box"><div class="metric-k">Arrosage / Élagage</div><div class="metric-v" id="tc-irrigation">Goutte-à-goutte · Oct. 26</div></div>
     </div>
-    <div style="font-size:11px;color:var(--muted);" id="tc-zone">Secteur : Parvis Twin Center</div>
-    <button id="tc-report-btn" class="cta-btn">Créer un ticket d'intervention Chajarati</button>
+    <div style="font-size:11px;color:var(--muted);" id="tc-zone">Secteur : Bd Al Massira Nord (Est)</div>
+    <div class="card-actions">
+      <button id="tc-zoom-pit-btn" class="cta-secondary">🔍 Zoom Fosse (1 m)</button>
+      <button id="tc-report-btn" class="cta-btn">Ticket Chajarati</button>
+    </div>
   </section>
 
-  <!-- Collapsible Cinema Settings Drawer (hidden by default for uncluttered 3D!) -->
+  <!-- Collapsible Cinema Settings Drawer -->
   <aside class="hud hidden" id="hud-panel">
     <div class="section">
       <label class="label" for="zone-select">Boulevard / Zone</label>
@@ -450,39 +454,44 @@
     </div>
 
     <div class="section">
-      <span class="label">Immersion 360° &amp; Caméra</span>
-      <div class="grid-3">
+      <span class="label">Moteur 3D &amp; Navigation</span>
+      <div class="grid-2">
+        <button id="toggle-hybrid" class="active" title="Jumeau architectural LOD3 PBR + fosses 3D">Jumeau LOD3</button>
+        <button id="toggle-splat-v1" title="Charger le nuage brut 3DGS V1 (2,91M splats)">Nuage 3DGS V1</button>
+      </div>
+      <div class="grid-2" style="margin-top: 6px;">
+        <button data-nav="orbit" class="active">Mode Orbite</button>
+        <button data-nav="walk360">360° Piéton</button>
+      </div>
+      <div class="grid-3" style="margin-top: 6px;">
         <button id="toggle-autopan">Auto 360°</button>
-        <button id="toggle-sharp360" class="active" title="Maintient la netteté maximale derrière la caméra">Net 360°</button>
+        <button id="toggle-sharp360" class="active">Net 360°</button>
         <button id="toggle-fullscreen">Plein Écran</button>
       </div>
       <div class="slider-row">
         <span>FOV</span>
-        <input id="fov-slider" type="range" min="32" max="82" value="52" />
-        <strong id="fov-value">52°</strong>
+        <input id="fov-slider" type="range" min="32" max="82" value="50" />
+        <strong id="fov-value">50°</strong>
       </div>
-      <p class="hint" id="nav-hint">Orbite : clic gauche tourner, droit déplacer, molette zoom. Mode 360° Piéton : glisser 360° + ZQSD/WASD/Flèches (Shift accélérer).</p>
+      <p class="hint" id="nav-hint">Touchez directement un palmier ou sa fosse en 3D pour ouvrir sa fiche Chajarati.</p>
     </div>
 
     <div class="section">
       <span class="label">Optique &amp; Rendu Cinéma</span>
       <div class="grid-2">
-        <button id="toggle-dof">DoF Optique</button>
-        <button id="toggle-aces">ACES Filmic</button>
+        <button id="toggle-aces" class="active">ACES Filmic</button>
         <button id="toggle-haze" class="active">Brume Côtière</button>
-        <button id="toggle-hybrid">PBR Sol/Verre</button>
+        <button id="toggle-dof">DoF Optique</button>
+        <button id="toggle-quality" title="Qualité du nuage 3DGS V1 si activé">3DGS : Ultra</button>
       </div>
       <div class="grid-2" style="margin-top: 6px;">
-        <button id="toggle-quality" title="Basculer entre Fluide (780K) et Ultra HD (2,94M SH3)">Qualité : Auto</button>
-        <button id="btn-snapshot">Capture PNG 4K</button>
-      </div>
-      <div style="margin-top: 6px;">
+        <button id="btn-snapshot">Capture PNG HD</button>
         <button id="btn-vr" disabled title="Casque WebXR détecté automatiquement">VR / WebXR</button>
       </div>
     </div>
 
     <div class="section">
-      <span class="label">Couches 3D &amp; Import Local</span>
+      <span class="label">Couches SIG &amp; Import Local</span>
       <div class="grid-3">
         <button id="toggle-osm">OSM</button>
         <button id="toggle-wire">Wire</button>
@@ -506,7 +515,7 @@
 
   <!-- Discreet Bottom-Right Telemetry Pill -->
   <div class="telemetry" id="telemetry">
-    <strong id="status-text">Initialisation…</strong> · <span id="mode-text">Spark 2.4</span> · <strong id="compass-text">Cap 000° N · Alt 4.2m</strong>
+    <strong id="status-text">Initialisation…</strong> · <span id="mode-text">Hybride LOD3 PBR</span> · <strong id="compass-text">Cap 000° N · Alt 11.5m</strong>
   </div>
 
   <!-- Feedback Toast -->
