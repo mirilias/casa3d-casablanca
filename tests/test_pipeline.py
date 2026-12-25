@@ -1041,13 +1041,16 @@ class TestCasa3DPipeline(unittest.TestCase):
             self.assertIn("--model-dir", s3b_sh)
             self.assertIn("--sparse-dir", s3b_sh)
 
-            # 6. Stage 4: stale images_2/images_4 cache clear + resume_ckpt strategy_state re-init
+            # 6. Stage 4: stale images_2/images_4 cache clear + absolute symlinks + auto-resize images_<factor> + resume_ckpt
             run_train_3dgut(twin, work, dry_run=True)
             train_sh = (work / "04_splats" / "train_3dgut.sh").read_text(encoding="utf-8")
             self.assertIn("images_2", train_sh)
             self.assertIn("PREV_TARGET", train_sh)
+            self.assertIn('ln -sfn "$NEW_TARGET"', train_sh)
             patch_src = (work / "04_splats" / "patch_gsplat_casa3d.py").read_text(encoding="utf-8")
             self.assertIn("isinstance(self.cfg.strategy, DefaultStrategy)", patch_src)
+            self.assertIn("followlinks=True", patch_src)
+            self.assertIn("_resize_image_folder(colmap_image_dir, image_dir, factor=factor)", patch_src)
 
             # 7. Stage 5: NVIDIA Fixer V2 Docker --entrypoint python + src bind mount + base tokenizer check
             run_difix_refine(twin, work, dry_run=True)

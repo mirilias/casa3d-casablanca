@@ -36,7 +36,12 @@ from pathlib import Path
 
 
 def _patch_colmap(src: str) -> str:
-    # 1. Fix nested image directories in _resize_image_folder (gsplat#1066)
+    # 1. Follow symlinks in _get_rel_paths and fix nested camera_group/ dirs in _resize_image_folder (gsplat#1066)
+    old_walk = '    for dp, dn, fn in os.walk(path_dir):'
+    new_walk = '    for dp, dn, fn in os.walk(path_dir, followlinks=True):'
+    if old_walk in src:
+        src = src.replace(old_walk, new_walk, 1)
+
     old_resize = '        if os.path.isfile(resized_path):\n            continue'
     new_resize = (
         '        os.makedirs(os.path.dirname(resized_path), exist_ok=True)\n'
@@ -45,6 +50,22 @@ def _patch_colmap(src: str) -> str:
     )
     if old_resize in src and 'os.makedirs(os.path.dirname(resized_path)' not in src:
         src = src.replace(old_resize, new_resize, 1)
+
+    # 1b. Auto-generate images_<factor> (e.g. images_2 for coarse-to-fine) before upstream existence check
+    old_dir_check = (
+        '        colmap_image_dir = os.path.join(data_dir, "images")\n'
+        '        image_dir = os.path.join(data_dir, "images" + image_dir_suffix)\n'
+        '        for d in [image_dir, colmap_image_dir]:'
+    )
+    new_dir_check = (
+        '        colmap_image_dir = os.path.join(data_dir, "images")\n'
+        '        image_dir = os.path.join(data_dir, "images" + image_dir_suffix)\n'
+        '        if factor > 1 and not os.path.exists(image_dir) and os.path.exists(colmap_image_dir):\n'
+        '            _resize_image_folder(colmap_image_dir, image_dir, factor=factor)\n'
+        '        for d in [image_dir, colmap_image_dir]:'
+    )
+    if old_dir_check in src:
+        src = src.replace(old_dir_check, new_dir_check, 1)
 
     # 2. Extend Dataset.__init__ to accept da3_depth_dir, normal_dir, frame_weights_json, & mask directories
     old_ds_init = (
@@ -658,7 +679,7 @@ def main() -> None:
     parser.add_argument("--max-edge", type=int, default=1024)
     args = parser.parse_args()
 
-    images_root = Path(args.images_dir)
+    images_root = Path(args.images_dir).resolve()
     out_root = Path(args.out_dir)
     out_root.mkdir(parents=True, exist_ok=True)
 
@@ -841,7 +862,7 @@ def main() -> None:
     parser.add_argument("--max-edge", type=int, default=1024)
     args = parser.parse_args()
 
-    images_root = Path(args.images_dir)
+    images_root = Path(args.images_dir).resolve()
     out_root = Path(args.out_dir)
     out_root.mkdir(parents=True, exist_ok=True)
     sparse_dir = Path(args.sparse_dir) if args.sparse_dir else None
@@ -1513,14 +1534,14 @@ if [ -n "$PREV_TARGET" ] && [ "$PREV_TARGET" != "$NEW_TARGET" ]; then
   echo ">>> [Stage 4] Image source changed ($PREV_TARGET -> $NEW_TARGET); clearing stale images_2/images_4 cache"
   rm -rf "{workdir / '03_poses' / 'images_2'}" "{workdir / '03_poses' / 'images_4'}"
 fi
-ln -sfn "$TRAIN_IMAGES" "{workdir / '03_poses' / 'images'}"
+ln -sfn "$NEW_TARGET" "{workdir / '03_poses' / 'images'}"
 if [ -d "{workdir / '02_masks' / 'dynamic_masks'}" ]; then
-  ln -sfn "{workdir / '02_masks' / 'dynamic_masks'}" "{workdir / '03_poses' / 'dynamic_masks'}"
+  ln -sfn "$(readlink -f "{workdir / '02_masks' / 'dynamic_masks'}")" "{workdir / '03_poses' / 'dynamic_masks'}"
 elif [ -d "{workdir / '02_masks' / 'masks'}" ]; then
-  ln -sfn "{workdir / '02_masks' / 'masks'}" "{workdir / '03_poses' / 'dynamic_masks'}"
+  ln -sfn "$(readlink -f "{workdir / '02_masks' / 'masks'}")" "{workdir / '03_poses' / 'dynamic_masks'}"
 fi
 if [ -d "{workdir / '02_masks' / 'sky_masks'}" ]; then
-  ln -sfn "{workdir / '02_masks' / 'sky_masks'}" "{workdir / '03_poses' / 'sky_masks'}"
+  ln -sfn "$(readlink -f "{workdir / '02_masks' / 'sky_masks'}")" "{workdir / '03_poses' / 'sky_masks'}"
 fi
 
 # 1) Generate Casa3D-patched gsplat trainer (masks + DA3 + DSINE Normals + Solar Core + LPIPS/Sobel + Urban-GS + transform)
