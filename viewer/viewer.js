@@ -926,8 +926,11 @@ function finishLoadingProgress() {
   }, 260);
 }
 
-function mountSplatMesh({ url, label, paged = false, splatScale = 1.0, sizeHint = '' }) {
+let loadWatchdogTimer = null;
+
+function mountSplatMesh({ url, label, paged = false, splatScale = 1.0, sizeHint = '', fallback = null }) {
   if (!SplatMesh || !sparkRenderer) return false;
+  clearTimeout(loadWatchdogTimer);
   disposeCurrentSplat();
   startLoadingProgress(label, sizeHint);
 
@@ -944,7 +947,27 @@ function mountSplatMesh({ url, label, paged = false, splatScale = 1.0, sizeHint 
     options.worldModifiers = [modifier];
   }
 
+  let settled = false;
+  const triggerFallback = (reason) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(loadWatchdogTimer);
+    if (fallback && fallback.url && fallback.url !== url) {
+      console.warn(`Splat load fallback (${reason}): switching to ${fallback.label}`);
+      showToast(`Bascule automatique vers ${fallback.label}…`);
+      updateQualityUi(currentManifest, Boolean(fallback.isFast));
+      mountSplatMesh({ ...fallback, splatScale, fallback: null });
+    } else {
+      statusEl.textContent = `Erreur chargement (${reason})`;
+      setOsmAndGridVisibility(true);
+      finishLoadingProgress();
+    }
+  };
+
   options.onLoad = () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(loadWatchdogTimer);
     statusEl.textContent = `Prêt (${label})`;
     setOsmAndGridVisibility(false);
     syncAtmosphereToSplat();
@@ -953,7 +976,21 @@ function mountSplatMesh({ url, label, paged = false, splatScale = 1.0, sizeHint 
     finishLoadingProgress();
   };
 
-  currentSplatMesh = new SplatMesh(options);
+  try {
+    currentSplatMesh = new SplatMesh(options);
+    if (currentSplatMesh.initialized && typeof currentSplatMesh.initialized.catch === 'function') {
+      currentSplatMesh.initialized.catch((err) => triggerFallback(err?.message || 'réseau'));
+    }
+  } catch (err) {
+    triggerFallback(err?.message || 'init');
+    return false;
+  }
+
+  // Safety watchdog: never hang the loading curtain forever if a large mobile download drops
+  loadWatchdogTimer = setTimeout(() => {
+    if (!settled) triggerFallback('délai réseau');
+  }, 45000);
+
   if (splatScale && Math.abs(splatScale - 1.0) > 1e-3) {
     currentSplatMesh.scale.setScalar(splatScale);
   }
@@ -969,12 +1006,12 @@ function mountSplatMesh({ url, label, paged = false, splatScale = 1.0, sizeHint 
   return true;
 }
 
-async function tryLoadSplat(url, label, { paged = false, splatScale = 1.0, sizeHint = '' } = {}) {
+async function tryLoadSplat(url, label, { paged = false, splatScale = 1.0, sizeHint = '', fallback = null } = {}) {
   if (!url || !SplatMesh || !sparkRenderer) return false;
   try {
     const head = await fetch(url, { method: 'HEAD' });
     if (!head.ok) return false;
-    return mountSplatMesh({ url, label, paged, splatScale, sizeHint });
+    return mountSplatMesh({ url, label, paged, splatScale, sizeHint, fallback });
   } catch {
     return false;
   }
@@ -983,26 +1020,34 @@ async function tryLoadSplat(url, label, { paged = false, splatScale = 1.0, sizeH
 async function mountManifestSplat(manifest) {
   const splatScale = Number(manifest.splat_scale || 1.0);
   const useFastFirst = activeQualityTier === 'fast' && Boolean(manifest.fast_spz_url);
+  const fastEntry = manifest.fast_spz_url
+    ? { url: manifest.fast_spz_url, label: 'SPZ v3 Fluide', paged: false, isFast: true, sizeHint: '29,4 Mo · 1,44 M splats' }
+    : null;
+  const ultraEntry = (manifest.spz_url || manifest.splat_url)
+    ? { url: manifest.spz_url || manifest.splat_url, label: 'SPZ v3 Ultra', paged: false, isFast: false, sizeHint: '72,5 Mo · 2,91 M splats SH3' }
+    : null;
   // Priority loading order: chunked .rad LoD (paged) -> adaptive .spz v3 -> .sog -> fallback _clean.ply
   const candidates = useFastFirst
     ? [
         { url: manifest.rad_lod_url, label: 'RAD LoD', paged: true, isFast: false, sizeHint: 'streaming LoD' },
-        { url: manifest.fast_spz_url, label: 'SPZ v3 Fluide', paged: false, isFast: true, sizeHint: 'mode Fluide haute netteté' },
-        { url: manifest.spz_url || manifest.splat_url, label: 'SPZ v3 Ultra', paged: false, isFast: false, sizeHint: '2,91 M splats SH3 · 1:1' },
+        fastEntry,
+        ultraEntry,
         { url: manifest.sog_url, label: 'SOG v3', paged: false, isFast: false, sizeHint: '' },
         { url: manifest.fallback_ply_url, label: 'PLY RUB', paged: false, isFast: false, sizeHint: '' },
       ]
     : [
         { url: manifest.rad_lod_url, label: 'RAD LoD', paged: true, isFast: false, sizeHint: 'streaming LoD' },
-        { url: manifest.spz_url || manifest.splat_url, label: 'SPZ v3 Ultra', paged: false, isFast: false, sizeHint: '2,91 M splats SH3 · 1:1' },
-        { url: manifest.fast_spz_url, label: 'SPZ v3 Fluide', paged: false, isFast: true, sizeHint: 'mode Fluide haute netteté' },
+        ultraEntry,
+        fastEntry,
         { url: manifest.sog_url, label: 'SOG v3', paged: false, isFast: false, sizeHint: '' },
         { url: manifest.fallback_ply_url, label: 'PLY RUB', paged: false, isFast: false, sizeHint: '' },
       ];
 
-  for (const c of candidates) {
-    if (!c.url) continue;
-    if (await tryLoadSplat(c.url, c.label, { paged: c.paged, splatScale, sizeHint: c.sizeHint })) {
+  for (let i = 0; i < candidates.length; i += 1) {
+    const c = candidates[i];
+    if (!c || !c.url) continue;
+    const fallback = (!c.isFast && fastEntry && fastEntry.url !== c.url) ? fastEntry : null;
+    if (await tryLoadSplat(c.url, c.label, { paged: c.paged, splatScale, sizeHint: c.sizeHint, fallback })) {
       updateQualityUi(manifest, c.isFast);
       return true;
     }

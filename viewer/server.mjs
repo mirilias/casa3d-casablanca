@@ -123,15 +123,27 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  res.writeHead(200, {
-    ...baseHeaders,
-    'Content-Length': String(stat.size),
-  });
   if (method === 'HEAD') {
+    res.writeHead(200, {
+      ...baseHeaders,
+      'Content-Length': String(stat.size),
+    });
     res.end();
     return;
   }
-  fs.createReadStream(filePath).pipe(res);
+
+  // Cloud Run enforces a 32 MiB limit on buffered HTTP/1.1 responses with Content-Length.
+  // Streaming with Transfer-Encoding: chunked (no Content-Length) lifts the 32 MiB cap for large .spz assets.
+  if (stat.size > 16 * 1024 * 1024) {
+    res.writeHead(200, baseHeaders);
+    res.flushHeaders();
+  } else {
+    res.writeHead(200, {
+      ...baseHeaders,
+      'Content-Length': String(stat.size),
+    });
+  }
+  fs.createReadStream(filePath, { highWaterMark: 256 * 1024 }).pipe(res);
 });
 
 server.listen(PORT, '0.0.0.0', () => {
