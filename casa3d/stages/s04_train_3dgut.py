@@ -1285,6 +1285,7 @@ def build_gsplat_command(
     trainer_script: str | None = None,
     data_factor: int = 1,
     steps_override: int | None = None,
+    save_steps: list[int] | None = None,
     resume_ckpt: Path | None = None,
     use_patched_trainer: bool = True,
 ) -> list[str]:
@@ -1293,6 +1294,7 @@ def build_gsplat_command(
     colmap_dataset = workdir / "03_poses"
     out_dir = workdir / "04_splats"
     steps = int(steps_override if steps_override is not None else p.gsplat_steps)
+    save_steps_vals = [str(int(s)) for s in save_steps] if save_steps else [str(steps)]
     refine_stop = max(1000, int(round(steps * 0.8333)))
     finisher_start = max(1000, int(round(p.gsplat_steps * p.finisher_start_frac)))
     script_path = trainer_script or str(out_dir / "trainer_casa3d" / "simple_trainer_casa3d.py")
@@ -1312,7 +1314,7 @@ def build_gsplat_command(
         "--max_steps",
         str(steps),
         "--save_steps",
-        str(steps),
+        *save_steps_vals,
         "--ply_steps",
         str(steps),
         "--eval_steps",
@@ -1556,12 +1558,30 @@ def run_train_3dgut(
     coarse_steps = max(5_000, int(round(p.gsplat_steps / 3.0)))
     coarse_ckpt = out_dir / "ckpts" / f"ckpt_{coarse_steps - 1}_rank0.pt"
 
+    # Spot-resilient checkpoints every 5,000 steps during long Stage 4B / single-pass 4K training
+    fine_save_steps = sorted(
+        {s for s in range(coarse_steps + 5_000, p.gsplat_steps, 5_000)} | {p.gsplat_steps}
+    )
+    single_save_steps = sorted(
+        {s for s in range(10_000, p.gsplat_steps, 5_000)} | {p.gsplat_steps}
+    )
+
     fine_cmd = build_gsplat_command(
         zone,
         workdir,
         data_factor=1,
         steps_override=p.gsplat_steps,
+        save_steps=fine_save_steps,
         resume_ckpt=coarse_ckpt if use_ctf else None,
+        use_patched_trainer=True,
+    )
+    fine_cmd_dynamic = build_gsplat_command(
+        zone,
+        workdir,
+        data_factor=1,
+        steps_override=p.gsplat_steps,
+        save_steps=fine_save_steps,
+        resume_ckpt=None,
         use_patched_trainer=True,
     )
     single_pass_cmd = build_gsplat_command(
@@ -1569,6 +1589,7 @@ def run_train_3dgut(
         workdir,
         data_factor=1,
         steps_override=p.gsplat_steps,
+        save_steps=single_save_steps,
         resume_ckpt=None,
         use_patched_trainer=True,
     )
@@ -1577,6 +1598,7 @@ def run_train_3dgut(
         workdir,
         data_factor=2,
         steps_override=coarse_steps,
+        save_steps=[coarse_steps],
         resume_ckpt=None,
         use_patched_trainer=True,
     )
@@ -1611,8 +1633,37 @@ if [ "$COARSE_TO_FINE" = "1" ]; then
   else
     echo ">>> [Stage 4A] Coarse checkpoint already cached ({coarse_ckpt}); skipping to Stage 4B"
   fi
-  echo ">>> [Stage 4B] Fine pass: resuming to {p.gsplat_steps} steps @ data_factor=1 (4K native + Finisher)"
-{_format_shell_cmd(fine_cmd)}
+  if [ -f "{raw_ply_path}" ] && [ -f "{final_ckpt_path}" ]; then
+    echo ">>> [Stage 4B] Final checkpoint & PLY already cached ({raw_ply_path}); skipping training"
+  else
+    FINE_RESUME_CKPT="$(python3 - "{out_dir / 'ckpts'}" "{coarse_ckpt}" "{coarse_steps - 1}" "{final_step_idx}" <<'PY'
+import re, sys, zipfile
+from pathlib import Path
+ckpts_dir, fallback, min_step, max_step = Path(sys.argv[1]), sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+candidates = []
+if ckpts_dir.is_dir():
+    for p in ckpts_dir.glob("ckpt_*_rank0.pt"):
+        m = re.match(r"ckpt_(\\d+)_rank0\\.pt$", p.name)
+        if m:
+            step = int(m.group(1))
+            if min_step <= step < max_step:
+                candidates.append((step, p))
+for step, p in sorted(candidates, reverse=True):
+    try:
+        if p.stat().st_size > 10_000_000:
+            with zipfile.ZipFile(p, "r") as zf:
+                if zf.namelist():
+                    print(str(p))
+                    raise SystemExit(0)
+    except Exception:
+        continue
+print(fallback)
+PY
+)"
+    echo ">>> [Stage 4B] Fine pass: resuming from $FINE_RESUME_CKPT to {p.gsplat_steps} steps @ data_factor=1 (4K native + Finisher)"
+{_format_shell_cmd(fine_cmd_dynamic)} \\
+  --resume_ckpt "$FINE_RESUME_CKPT"
+  fi
 else
   echo ">>> [Stage 4] Single-pass 4K native: {p.gsplat_steps} steps"
 {_format_shell_cmd(single_pass_cmd)}

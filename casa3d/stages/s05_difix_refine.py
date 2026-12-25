@@ -787,6 +787,14 @@ for pass in $(seq 1 "$PASSES"); do
   NEXT_CKPT="$REFINE_DIR/ckpts/ckpt_pass_${{pass}}.pt"
   NEXT_PLY="$REFINE_DIR/ply/point_cloud_pass_${{pass}}.ply"
 
+  if [ -s "$NEXT_CKPT" ] && [ -s "$NEXT_PLY" ] && python3 -c "import sys, zipfile; zf = zipfile.ZipFile(sys.argv[1]); assert zf.namelist()" "$NEXT_CKPT" >/dev/null 2>&1; then
+    echo ">>> [Stage 5] Pass $pass/$PASSES deja complet ($NEXT_CKPT + $NEXT_PLY) — skip (Spot resume)."
+    CUR_CKPT="$NEXT_CKPT"
+    FINAL_CKPT="$NEXT_CKPT"
+    FINAL_NORM_PLY="$NEXT_PLY"
+    continue
+  fi
+
   CKPT_ARGS=()
   if [ -n "$CUR_CKPT" ]; then
     CKPT_ARGS=(--ckpt "$CUR_CKPT")
