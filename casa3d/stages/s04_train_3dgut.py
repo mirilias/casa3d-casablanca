@@ -327,6 +327,22 @@ def _patch_colmap(src: str) -> str:
     if old_pts in src:
         src = src.replace(old_pts, new_pts, 1)
 
+    # 5. Robust outlier-immune scene_scale (prevents a single distant telephoto/Wikimedia still from exploding means_lr)
+    old_scale = (
+        '        camera_locations = camtoworlds[:, :3, 3]\n'
+        '        scene_center = np.mean(camera_locations, axis=0)\n'
+        '        dists = np.linalg.norm(camera_locations - scene_center, axis=1)\n'
+        '        self.scene_scale = np.max(dists)'
+    )
+    new_scale = (
+        '        camera_locations = camtoworlds[:, :3, 3]\n'
+        '        scene_center = np.median(camera_locations, axis=0)\n'
+        '        dists = np.linalg.norm(camera_locations - scene_center, axis=1)\n'
+        '        self.scene_scale = float(max(np.percentile(dists, 98), 1e-3))'
+    )
+    if old_scale in src:
+        src = src.replace(old_scale, new_scale, 1)
+
     return src
 
 
@@ -430,6 +446,20 @@ def _patch_simple_trainer(src: str) -> str:
     )
     if old_cfg_anchor in src:
         src = src.replace(old_cfg_anchor, new_cfg_anchor, 1)
+
+    # 2b. Upstream gsplat@main passes fused=True unconditionally, which crashes SelectiveAdam (--visible_adam) & SparseAdam
+    old_fused = (
+        '            betas=(1 - BS * (1 - 0.9), 1 - BS * (1 - 0.999)),\n'
+        '            fused=True,\n'
+        '        )'
+    )
+    new_fused = (
+        '            betas=(1 - BS * (1 - 0.9), 1 - BS * (1 - 0.999)),\n'
+        '            **({"fused": True} if optimizer_class is torch.optim.Adam else {}),\n'
+        '        )'
+    )
+    if old_fused in src:
+        src = src.replace(old_fused, new_fused, 1)
 
     # 3. Pass da3_depth_dir, normal_dir & frame_weights_json to Dataset and persist normalize_transform.json
     old_trainset = (

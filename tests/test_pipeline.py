@@ -1051,6 +1051,8 @@ class TestCasa3DPipeline(unittest.TestCase):
             self.assertIn("isinstance(self.cfg.strategy, DefaultStrategy)", patch_src)
             self.assertIn("followlinks=True", patch_src)
             self.assertIn("_resize_image_folder(colmap_image_dir, image_dir, factor=factor)", patch_src)
+            self.assertIn("optimizer_class is torch.optim.Adam", patch_src)
+            self.assertIn("np.percentile(dists, 98)", patch_src)
 
             # 7. Stage 5: NVIDIA Fixer V2 Docker --entrypoint python + src bind mount + base tokenizer check
             run_difix_refine(twin, work, dry_run=True)
