@@ -1,0 +1,13 @@
+{
+  "name": "casa3d-casablanca-viewer",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Casa3D x Chajarati interactive 3D Gaussian Splatting web viewer (Spark 2.4)",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

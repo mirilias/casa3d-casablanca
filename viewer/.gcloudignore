@@ -1,0 +1,17 @@
+# Explicit .gcloudignore for Cloud Run --no-build (do NOT inherit repo .gitignore which ignores *.spz)
+.git/
+.env*
+.venv/
+venv/
+__pycache__/
+*.pyc
+.next/cache/
+node_modules/.cache/
+.cache/
+.turbo/
+coverage/
+*.map
+*.d.ts
+*.tsbuildinfo
+.DS_Store
+*.log
