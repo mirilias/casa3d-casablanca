@@ -327,6 +327,7 @@ def cmd_render(args: argparse.Namespace) -> None:
 
     with torch.inference_mode():
         n_views = max(1, len(views))
+        skipped_low_alpha = 0
         for v_idx, view in enumerate(views):
             fov = float(view.get("fov_deg", 52.0))
             if use_corridor_anchor:
@@ -336,29 +337,42 @@ def cmd_render(args: argparse.Namespace) -> None:
                 ref_c2w = train_c2ws[ref_local_idx].copy()
                 ref_img_path = parser.image_paths[ref_global_idx]
 
+                # Match real reference camera intrinsics scaled to (W, H) for crisp perspective alignment
+                cam_id = parser.camera_ids[ref_global_idx]
+                orig_w, orig_h = parser.imsize_dict[cam_id]
+                K = parser.Ks_dict[cam_id].astype(np.float64).copy()
+                K[0, :] *= float(W) / max(float(orig_w), 1.0)
+                K[1, :] *= float(H) / max(float(orig_h), 1.0)
+
                 ring = view.get("ring", "corridor")
                 right_ax = ref_c2w[:3, 0]
                 down_ax = ref_c2w[:3, 1]
                 fwd_ax = ref_c2w[:3, 2]
+                u_up = -down_ax / max(float(np.linalg.norm(down_ax)), 1e-9)
+                ux, uy, uz = float(u_up[0]), float(u_up[1]), float(u_up[2])
+                K_skew = np.array([[0.0, -uz, uy], [uz, 0.0, -ux], [-uy, ux, 0.0]], dtype=np.float64)
+
+                def _rot_yaw(deg: float) -> np.ndarray:
+                    rad = math.radians(deg)
+                    return np.eye(3) + math.sin(rad) * K_skew + (1.0 - math.cos(rad)) * (K_skew @ K_skew)
+
                 c2w_target = ref_c2w.copy()
+                side = 1.0 if (v_idx % 2 == 0) else -1.0
                 if ring == "pano_360_sweep":
-                    yaw_rad = math.radians(float(view.get("yaw_deg", (v_idx % 8) * 45.0)))
-                    # Rotate camera yaw around local up (-down_ax) by Rodrigues formula
-                    u = -down_ax / max(float(np.linalg.norm(down_ax)), 1e-9)
-                    ux, uy, uz = float(u[0]), float(u[1]), float(u[2])
-                    K_skew = np.array([[0.0, -uz, uy], [uz, 0.0, -ux], [-uy, ux, 0.0]], dtype=np.float64)
-                    R_yaw = np.eye(3) + math.sin(yaw_rad) * K_skew + (1.0 - math.cos(yaw_rad)) * (K_skew @ K_skew)
-                    c2w_target[:3, :3] = R_yaw @ ref_c2w[:3, :3]
-                    c2w_target[:3, 3] = ref_c2w[:3, 3] - down_ax * (0.015 * train_radius)
+                    # Corridor-safe yaw fan (-24..+24 deg) + subtle lift so cameras never point blindly into uncaptured walls
+                    yaw_fan = (-24.0, -18.0, -12.0, -6.0, 6.0, 12.0, 18.0, 24.0)
+                    yaw_deg = yaw_fan[v_idx % len(yaw_fan)]
+                    c2w_target[:3, :3] = _rot_yaw(yaw_deg) @ ref_c2w[:3, :3]
+                    c2w_target[:3, 3] = ref_c2w[:3, 3] - down_ax * (0.005 * train_radius)
                 elif ring == "facade_oblique":
-                    side = 1.0 if (v_idx % 2 == 0) else -1.0
-                    c2w_target[:3, 3] = ref_c2w[:3, 3] + side * right_ax * (0.05 * train_radius) - down_ax * (0.06 * train_radius)
+                    c2w_target[:3, :3] = _rot_yaw(side * 12.0) @ ref_c2w[:3, :3]
+                    c2w_target[:3, 3] = ref_c2w[:3, 3] + side * right_ax * (0.008 * train_radius) - down_ax * (0.006 * train_radius)
                 elif ring == "aerial_bridge":
-                    side = 1.0 if (v_idx % 2 == 0) else -1.0
-                    c2w_target[:3, 3] = ref_c2w[:3, 3] + side * right_ax * (0.07 * train_radius) - down_ax * (0.12 * train_radius)
+                    c2w_target[:3, :3] = _rot_yaw(side * 10.0) @ ref_c2w[:3, :3]
+                    c2w_target[:3, 3] = ref_c2w[:3, 3] + side * right_ax * (0.010 * train_radius) - down_ax * (0.014 * train_radius)
                 else:
-                    side = 1.0 if (v_idx % 2 == 0) else -1.0
-                    c2w_target[:3, 3] = ref_c2w[:3, 3] + side * right_ax * (0.035 * train_radius) + fwd_ax * (0.015 * train_radius)
+                    c2w_target[:3, :3] = _rot_yaw(side * 5.0) @ ref_c2w[:3, :3]
+                    c2w_target[:3, 3] = ref_c2w[:3, 3] + side * right_ax * (0.006 * train_radius) + fwd_ax * (0.004 * train_radius)
                 c2w_novel = _slerp_se3(ref_c2w, c2w_target, shift_alpha)
             else:
                 pos_enu = np.asarray(view["position_enu_m"], dtype=np.float64)
@@ -372,12 +386,11 @@ def cmd_render(args: argparse.Namespace) -> None:
                 ref_c2w = train_c2ws[ref_local_idx]
                 ref_img_path = parser.image_paths[ref_global_idx]
                 c2w_novel = _slerp_se3(ref_c2w, c2w_target, shift_alpha)
-
-            K = _build_K(W, H, fov)
+                K = _build_K(W, H, fov)
 
             viewmat = torch.from_numpy(np.linalg.inv(c2w_novel)).float().to(device)[None]
             K_t = torch.from_numpy(K).float().to(device)[None]
-            rendered, _, _ = rasterization(
+            rendered, alphas, _ = rasterization(
                 means=means,
                 quats=quats,
                 scales=scales,
@@ -392,15 +405,25 @@ def cmd_render(args: argparse.Namespace) -> None:
                 with_ut=with_ut,
                 with_eval3d=with_eval3d,
             )
+            mean_alpha = float(alphas.mean().item())
+            if mean_alpha < 0.40:
+                skipped_low_alpha += 1
+                continue
+
             rgb = (rendered[0].clamp(0.0, 1.0).cpu().numpy() * 255.0).astype(np.uint8)
             out_png = render_dir / f"{view['view_id']}.png"
             Image.fromarray(rgb).save(out_png)
+
+            alpha_mask_u8 = ((alphas[0, ..., 0].cpu().numpy() > 0.25).astype(np.uint8)) * 255
+            alpha_png = render_dir / f"{view['view_id']}_alpha.png"
+            Image.fromarray(alpha_mask_u8, mode="L").save(alpha_png)
 
             pairs.append(
                 {
                     "view_id": view["view_id"],
                     "ring": view.get("ring", "corridor"),
                     "rendered_path": str(out_png),
+                    "alpha_mask_path": str(alpha_png),
                     "ref_image_path": str(ref_img_path),
                     "cleaned_path": str(clean_dir / f"{view['view_id']}.png"),
                     "camtoworld_norm_4x4": c2w_novel.tolist(),
@@ -409,6 +432,8 @@ def cmd_render(args: argparse.Namespace) -> None:
                     "height": H,
                 }
             )
+        if skipped_low_alpha:
+            print(f"[Difix3D+ render] Skipped {skipped_low_alpha} low-alpha/occluded novel views (alpha < 0.40).")
 
     pairs_path = Path(args.pairs_json)
     pairs_path.parent.mkdir(parents=True, exist_ok=True)
@@ -469,8 +494,13 @@ def cmd_distill(args: argparse.Namespace) -> None:
     import torch.nn.functional as F
     from colmap_casa3d import Dataset  # type: ignore[import-not-found]
     from gsplat import export_splats
-    from gsplat.losses import l1_loss, opacity_reg_loss, scale_reg_loss, ssim_loss
+    from gsplat.losses import l1_loss, ssim_loss
     from gsplat.rendering import rasterization
+
+    try:
+        from gsplat.optimizers import SelectiveAdam  # type: ignore[import-not-found]
+    except Exception:
+        SelectiveAdam = None  # type: ignore[assignment]
 
     latest = json.loads(Path(args.latest_splat_json).read_text(encoding="utf-8"))
     ckpt_in = Path(args.ckpt_in) if args.ckpt_in else Path(latest["checkpoint_path"])
@@ -496,24 +526,32 @@ def cmd_distill(args: argparse.Namespace) -> None:
     })
 
     scene_scale = float(parser.scene_scale * 1.1)
-    # Conservative fine-tuning LRs to sharpen novel views & erase floaters without drifting global geometry
+    # Conservative fine-tuning LRs with SelectiveAdam (updates ONLY visible splats in frustum;
+    # zero global opacity_reg/scale_reg so unseen corridor Gaussians are never eroded!)
     lr_map = {
-        "means": 3.0e-5 * scene_scale,
-        "scales": 1.5e-3,
-        "quats": 5.0e-4,
-        "opacities": 2.0e-2,
-        "sh0": 1.0e-3,
-        "shN": 5.0e-5,
+        "means": 8.0e-6 * scene_scale,
+        "scales": 2.5e-4,
+        "quats": 2.0e-4,
+        "opacities": 2.5e-3,
+        "sh0": 7.0e-4,
+        "shN": 3.0e-5,
     }
-    optimizer = torch.optim.Adam(
-        [{"params": [params[k]], "lr": lr_map.get(k, 1e-4), "name": k} for k in params.keys()],
-        eps=1e-15,
-    )
+    steps = int(args.distill_steps)
+    use_selective = SelectiveAdam is not None and device == "cuda"
+    optimizers: dict[str, torch.optim.Optimizer] = {}
+    schedulers: list[torch.optim.lr_scheduler.LRScheduler] = []
+    for k in params.keys():
+        base_lr = lr_map.get(k, 1e-4)
+        if use_selective:
+            opt = SelectiveAdam([{"params": [params[k]], "lr": base_lr, "name": k}], eps=1e-15)
+        else:
+            opt = torch.optim.Adam([{"params": [params[k]], "lr": base_lr, "name": k}], eps=1e-15)
+        optimizers[k] = opt
+        schedulers.append(torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(steps, 1), eta_min=base_lr * 0.15))
 
     with_ut = bool(latest.get("with_ut", True))
     with_eval3d = bool(latest.get("with_eval3d", True))
     sh_degree = int(round(math.sqrt(params["sh0"].shape[1] + params["shN"].shape[1]) - 1))
-    steps = int(args.distill_steps)
     novel_lambda = float(args.novel_data_lambda)
     novel_prob = float(args.novel_sample_prob)
     sky_alpha_lambda = float(args.sky_alpha_lambda)
@@ -536,8 +574,9 @@ def cmd_distill(args: argparse.Namespace) -> None:
             + F.l1_loss(F.conv2d(p, sobel_y, padding=1, groups=3), F.conv2d(g, sobel_y, padding=1, groups=3))
         )
 
+    opt_name = "SelectiveAdam" if use_selective else "Adam"
     print(
-        f"[Difix3D+ distill] Pass {args.pass_idx}: {steps} steps on {len(params['means'])} splats "
+        f"[Difix3D+ distill] Pass {args.pass_idx}: {steps} steps ({opt_name}, zero opacity erosion) on {len(params['means'])} splats "
         f"({len(trainset)} real + {len(novel_items)} Difix/Fixer views, lambda={novel_lambda}, edge={edge_lambda})"
     )
 
@@ -553,7 +592,14 @@ def cmd_distill(args: argparse.Namespace) -> None:
             c2w = torch.tensor(item["camtoworld_norm_4x4"], dtype=torch.float32, device=device)[None]
             K = torch.tensor(item["K_3x3"], dtype=torch.float32, device=device)[None]
             H, W = pixels.shape[1], pixels.shape[2]
-            mask = None
+            alpha_p = item.get("alpha_mask_path")
+            if alpha_p and Path(alpha_p).is_file():
+                m_pil = Image.open(alpha_p).convert("L")
+                if m_pil.size != (W, H):
+                    m_pil = m_pil.resize((W, H), Image.Resampling.NEAREST)
+                mask = torch.from_numpy(np.asarray(m_pil, dtype=np.uint8) >= 128).to(device)[None]
+            else:
+                mask = None
             sky_mask = None
         else:
             sample = trainset[random.randrange(len(trainset))]
@@ -565,7 +611,7 @@ def cmd_distill(args: argparse.Namespace) -> None:
             sky_mask = sample["sky_mask"].to(device)[None] if "sky_mask" in sample else None
 
         colors_sh = torch.cat([params["sh0"], params["shN"]], dim=1)
-        renders, alphas, _ = rasterization(
+        renders, alphas, meta = rasterization(
             means=params["means"],
             quats=params["quats"],
             scales=torch.exp(params["scales"]),
@@ -603,10 +649,19 @@ def cmd_distill(args: argparse.Namespace) -> None:
         elif sky_mask is not None and sky_alpha_lambda > 0.0 and sky_mask.any():
             loss = loss + sky_alpha_lambda * alphas.squeeze(-1)[sky_mask].mean()
 
-        loss = loss + 0.005 * opacity_reg_loss(params["opacities"]) + 0.005 * scale_reg_loss(params["scales"])
         loss.backward()
-        optimizer.step()
-        optimizer.zero_grad(set_to_none=True)
+        if use_selective:
+            radii = meta["radii"]
+            visibility = (radii.amax(dim=-1) > 0).any(dim=0) if radii.ndim == 3 else (radii > 0).any(dim=0)
+            for opt in optimizers.values():
+                opt.step(visibility)
+                opt.zero_grad(set_to_none=True)
+        else:
+            for opt in optimizers.values():
+                opt.step()
+                opt.zero_grad(set_to_none=True)
+        for sch in schedulers:
+            sch.step()
 
         if (step + 1) % 500 == 0 or (step + 1) == steps:
             print(f"[Difix3D+ distill] Pass {args.pass_idx} step {step + 1}/{steps} loss={loss.item():.4f}")
@@ -852,7 +907,8 @@ for pass in $(seq 1 "$PASSES"); do
       --pairs-json "$PAIRS_JSON"
   fi
 
-  # 3) 3D Distillation (+5000 steps mixing 70% real masked views + 30% cleaned 360°/corridor views + Sobel edge lock)
+  # 3) 3D Distillation (SelectiveAdam visibility-gated steps mixing 75% real 4K views + 25% alpha-masked Difix3D+ views + Sobel edge lock)
+  DISTILL_STEPS="${{DISTILL_STEPS:-3000}}"
   DISTILL_IN_ARGS=()
   if [ -n "$CUR_CKPT" ]; then
     DISTILL_IN_ARGS=(--ckpt-in "$CUR_CKPT")
@@ -863,9 +919,9 @@ for pass in $(seq 1 "$PASSES"); do
     --colmap-dir "$COLMAP_DIR" \\
     --refine-dir "$REFINE_DIR" \\
     --pass-idx "$pass" \\
-    --distill-steps 5000 \\
-    --novel-data-lambda 0.3 \\
-    --novel-sample-prob 0.30 \\
+    --distill-steps "$DISTILL_STEPS" \\
+    --novel-data-lambda 0.25 \\
+    --novel-sample-prob 0.25 \\
     --sky-alpha-lambda 0.05 \\
     --edge-loss-lambda 0.025 \\
     --ckpt-out "$NEXT_CKPT" \\

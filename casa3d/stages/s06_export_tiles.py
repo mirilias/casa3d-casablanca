@@ -656,7 +656,7 @@ if command -v splat-transform >/dev/null 2>&1; then
   else
     echo "Warn: splat-transform SPZ a echoue; bascule sur ply_to_spz / 3dgsconverter."
   fi
-  splat-transform -w "{rub_ply}" --filter-nan "{sog_out}" || splat-transform -w -g cpu "{rub_ply}" --filter-nan "{sog_out}" || true
+  splat-transform -w "{rub_ply}" --filter-nan "{sog_out}" || timeout 180 splat-transform -w -g cpu "{rub_ply}" --filter-nan "{sog_out}" || true
   splat-transform -w "{rub_ply}" --filter-nan "{glb_out}" || true
 fi
 if [ "$SPZ_OK" -eq 0 ]; then
