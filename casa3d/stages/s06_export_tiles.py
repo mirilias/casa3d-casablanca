@@ -556,6 +556,8 @@ def _build_export_script(
     return f"""#!/usr/bin/env bash
 set -euo pipefail
 
+export NODE_OPTIONS="${{NODE_OPTIONS:---max-old-space-size=65536}}"
+
 WORKDIR="{workdir}"
 EXPORT_DIR="{export_dir}"
 VIEWER_ASSETS="{zone_assets}"
@@ -628,9 +630,14 @@ if command -v 3dgsconverter >/dev/null 2>&1; then
 fi
 
 if command -v splat-transform >/dev/null 2>&1; then
-  splat-transform -w "$ENU_STAGE" --filter-nan "{enu_clean_ply}.tmp.ply"
-  python3 "$TRANSFORM_PY" --mode stamp_enu_header --input "{enu_clean_ply}.tmp.ply" --output "{enu_clean_ply}"
-  rm -f "{enu_clean_ply}.tmp.ply"
+  if splat-transform -w "$ENU_STAGE" --filter-nan "{enu_clean_ply}.tmp.ply"; then
+    python3 "$TRANSFORM_PY" --mode stamp_enu_header --input "{enu_clean_ply}.tmp.ply" --output "{enu_clean_ply}"
+    rm -f "{enu_clean_ply}.tmp.ply"
+  else
+    echo "Warn: splat-transform --filter-nan a echoue; poursuite directe sur $ENU_STAGE (deja filtre par prune_enu)."
+    rm -f "{enu_clean_ply}.tmp.ply"
+    python3 "$TRANSFORM_PY" --mode stamp_enu_header --input "$ENU_STAGE" --output "{enu_clean_ply}"
+  fi
 else
   python3 "$TRANSFORM_PY" --mode stamp_enu_header --input "$ENU_STAGE" --output "{enu_clean_ply}"
 fi
@@ -642,16 +649,24 @@ python3 "$TRANSFORM_PY" \\
   --output "{rub_ply}"
 
 echo ">>> 2b. Compression Niantic SPZ v4 + SOG v3 + glTF KHR_gaussian_splatting (.glb) sur RUB Y-up"
+SPZ_OK=0
 if command -v splat-transform >/dev/null 2>&1; then
-  splat-transform -w "{rub_ply}" --filter-nan --spz-version 4 "{spz_out}"
-  splat-transform -w "{rub_ply}" --filter-nan "{sog_out}" || true
+  if splat-transform -w "{rub_ply}" --filter-nan --spz-version 4 "{spz_out}"; then
+    SPZ_OK=1
+  else
+    echo "Warn: splat-transform SPZ a echoue; bascule sur ply_to_spz / 3dgsconverter."
+  fi
+  splat-transform -w "{rub_ply}" --filter-nan "{sog_out}" || splat-transform -w -g cpu "{rub_ply}" --filter-nan "{sog_out}" || true
   splat-transform -w "{rub_ply}" --filter-nan "{glb_out}" || true
-elif command -v ply_to_spz >/dev/null 2>&1; then
-  ply_to_spz "{rub_ply}" "{spz_out}"
-elif command -v 3dgsconverter >/dev/null 2>&1; then
-  3dgsconverter --force -i "{rub_ply}" -o "{spz_out}" -f spz
-else
-  echo "Info: installez @playcanvas/splat-transform (Node 22+), nianticlabs/spz ou 3dgsconverter pour generer {spz_out}"
+fi
+if [ "$SPZ_OK" -eq 0 ]; then
+  if command -v ply_to_spz >/dev/null 2>&1; then
+    ply_to_spz "{rub_ply}" "{spz_out}"
+  elif command -v 3dgsconverter >/dev/null 2>&1; then
+    3dgsconverter --force -i "{rub_ply}" -o "{spz_out}" -f spz
+  else
+    echo "Info: installez @playcanvas/splat-transform (Node 22+), nianticlabs/spz ou 3dgsconverter pour generer {spz_out}"
+  fi
 fi
 
 echo ">>> 2c. Generation LoD Spark 2.4 chunked .RAD (bhatt-lod --quality --rad-chunked)"
