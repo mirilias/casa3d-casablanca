@@ -36,22 +36,82 @@ from pathlib import Path
 
 
 def _patch_colmap(src: str) -> str:
-    # 1. Follow symlinks in _get_rel_paths and fix nested camera_group/ dirs in _resize_image_folder (gsplat#1066)
+    # 1. Follow symlinks in _get_rel_paths and parallelize _resize_image_folder (nested dirs + atomic Spot-safe writes)
     old_walk = '    for dp, dn, fn in os.walk(path_dir):'
     new_walk = '    for dp, dn, fn in os.walk(path_dir, followlinks=True):'
     if old_walk in src:
         src = src.replace(old_walk, new_walk, 1)
 
-    old_resize = '        if os.path.isfile(resized_path):\n            continue'
-    new_resize = (
-        '        os.makedirs(os.path.dirname(resized_path), exist_ok=True)\n'
+    old_resize_fn = (
+        'def _resize_image_folder(image_dir: str, resized_dir: str, factor: int) -> str:\n'
+        '    """Resize image folder."""\n'
+        '    print(f"Downscaling images by {factor}x from {image_dir} to {resized_dir}.")\n'
+        '    os.makedirs(resized_dir, exist_ok=True)\n'
+        '\n'
+        '    image_files = _get_rel_paths(image_dir)\n'
+        '    for image_file in tqdm(image_files):\n'
+        '        image_path = os.path.join(image_dir, image_file)\n'
+        '        resized_path = os.path.join(\n'
+        '            resized_dir, os.path.splitext(image_file)[0] + ".png"\n'
+        '        )\n'
         '        if os.path.isfile(resized_path):\n'
-        '            continue'
+        '            continue\n'
+        '        image = imageio.imread(image_path)[..., :3]\n'
+        '        resized_size = (\n'
+        '            int(round(image.shape[1] / factor)),\n'
+        '            int(round(image.shape[0] / factor)),\n'
+        '        )\n'
+        '        resized_image = np.array(\n'
+        '            Image.fromarray(image).resize(resized_size, Image.BICUBIC)\n'
+        '        )\n'
+        '        imageio.imwrite(resized_path, resized_image)\n'
+        '    return resized_dir'
     )
-    if old_resize in src and 'os.makedirs(os.path.dirname(resized_path)' not in src:
-        src = src.replace(old_resize, new_resize, 1)
+    new_resize_fn = (
+        'def _resize_image_folder(image_dir: str, resized_dir: str, factor: int) -> str:\n'
+        '    """Resize image folder in parallel with nested subdirs and Spot-safe atomic writes."""\n'
+        '    print(f"Downscaling images by {factor}x from {image_dir} to {resized_dir} (parallel).")\n'
+        '    os.makedirs(resized_dir, exist_ok=True)\n'
+        '\n'
+        '    image_files = _get_rel_paths(image_dir)\n'
+        '    def _do_one(image_file: str) -> None:\n'
+        '        image_path = os.path.join(image_dir, image_file)\n'
+        '        resized_path = os.path.join(\n'
+        '            resized_dir, os.path.splitext(image_file)[0] + ".png"\n'
+        '        )\n'
+        '        os.makedirs(os.path.dirname(resized_path), exist_ok=True)\n'
+        '        if os.path.isfile(resized_path) and os.path.getsize(resized_path) > 1024:\n'
+        '            return\n'
+        '        bgr = cv2.imread(image_path, cv2.IMREAD_COLOR)\n'
+        '        if bgr is None:\n'
+        '            image = imageio.imread(image_path)[..., :3]\n'
+        '            bgr = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)\n'
+        '        resized_size = (\n'
+        '            max(1, int(round(bgr.shape[1] / factor))),\n'
+        '            max(1, int(round(bgr.shape[0] / factor))),\n'
+        '        )\n'
+        '        resized_bgr = cv2.resize(bgr, resized_size, interpolation=cv2.INTER_AREA)\n'
+        '        tmp_path = resized_path + ".tmp.png"\n'
+        '        cv2.imwrite(tmp_path, resized_bgr, [int(cv2.IMWRITE_PNG_COMPRESSION), 1])\n'
+        '        os.replace(tmp_path, resized_path)\n'
+        '    workers = min(16, max(2, os.cpu_count() or 4))\n'
+        '    with ThreadPoolExecutor(max_workers=workers) as pool:\n'
+        '        list(tqdm(pool.map(_do_one, image_files), total=len(image_files)))\n'
+        '    return resized_dir'
+    )
+    if old_resize_fn in src:
+        src = src.replace(old_resize_fn, new_resize_fn, 1)
+    else:
+        old_resize = '        if os.path.isfile(resized_path):\n            continue'
+        new_resize = (
+            '        os.makedirs(os.path.dirname(resized_path), exist_ok=True)\n'
+            '        if os.path.isfile(resized_path):\n'
+            '            continue'
+        )
+        if old_resize in src and 'os.makedirs(os.path.dirname(resized_path)' not in src:
+            src = src.replace(old_resize, new_resize, 1)
 
-    # 1b. Auto-generate images_<factor> (e.g. images_2 for coarse-to-fine) before upstream existence check
+    # 1b. Auto-generate (or resume after Spot preemption) images_<factor> before upstream existence check
     old_dir_check = (
         '        colmap_image_dir = os.path.join(data_dir, "images")\n'
         '        image_dir = os.path.join(data_dir, "images" + image_dir_suffix)\n'
@@ -60,7 +120,10 @@ def _patch_colmap(src: str) -> str:
     new_dir_check = (
         '        colmap_image_dir = os.path.join(data_dir, "images")\n'
         '        image_dir = os.path.join(data_dir, "images" + image_dir_suffix)\n'
-        '        if factor > 1 and not os.path.exists(image_dir) and os.path.exists(colmap_image_dir):\n'
+        '        if factor > 1 and os.path.exists(colmap_image_dir) and (\n'
+        '            not os.path.exists(image_dir)\n'
+        '            or len(_get_rel_paths(image_dir)) < len(_get_rel_paths(colmap_image_dir))\n'
+        '        ):\n'
         '            _resize_image_folder(colmap_image_dir, image_dir, factor=factor)\n'
         '        for d in [image_dir, colmap_image_dir]:'
     )
@@ -1497,8 +1560,12 @@ python3 "{normal_script}" \\
         train_block = f"""# 3) Coarse-to-Fine 3DGS Training (1080p global geometry lock -> 4K native + LPIPS/Sobel Edge Finisher)
 COARSE_TO_FINE="${{COARSE_TO_FINE:-1}}"
 if [ "$COARSE_TO_FINE" = "1" ]; then
-  echo ">>> [Stage 4A] Coarse pass: {coarse_steps} steps @ data_factor=2"
+  if [ ! -f "{coarse_ckpt}" ]; then
+    echo ">>> [Stage 4A] Coarse pass: {coarse_steps} steps @ data_factor=2"
 {_format_shell_cmd(coarse_cmd)}
+  else
+    echo ">>> [Stage 4A] Coarse checkpoint already cached ({coarse_ckpt}); skipping to Stage 4B"
+  fi
   echo ">>> [Stage 4B] Fine pass: resuming to {p.gsplat_steps} steps @ data_factor=1 (4K native + Finisher)"
 {_format_shell_cmd(fine_cmd)}
 else
