@@ -71,6 +71,9 @@ def _filter_keypoints_with_masks(features_h5: Path, masks_dir: Path) -> int:
 
     removed_total = 0
     with h5py.File(str(features_h5), "r+") as f:
+        if bool(f.attrs.get("casa3d_masks_filtered", False)):
+            print("[hloc] Features already mask-filtered (casa3d_masks_filtered=True); skipping.")
+            return 0
         for img_name in _iter_h5_feature_names(f):
             rel = Path(img_name)
             mask_path = masks_dir / rel.parent / f"{rel.name}.png"
@@ -99,6 +102,7 @@ def _filter_keypoints_with_masks(features_h5: Path, masks_dir: Path) -> int:
                 elif arr.ndim == 2 and arr.shape[1] == n_kpts:
                     del grp[ds_name]
                     grp.create_dataset(ds_name, data=arr[:, keep])
+        f.attrs["casa3d_masks_filtered"] = True
     return removed_total
 
 
@@ -254,6 +258,173 @@ def _append_roma_v2_bridge_matches(
     return bridged
 
 
+def _run_fast_lightglue_matching(
+    match_conf: dict,
+    pairs_path: Path,
+    feat_h5: Path,
+    matches_h5: Path,
+) -> Path:
+    """High-throughput GPU-resident LightGlue matcher avoiding hloc per-pair HDF5 & 66MB image allocs.
+
+    hloc's default FeaturePairsDataset reopens features.h5 twice per pair, allocates two dummy
+    (1, H, W) float32 tensors (~66 MB/pair at 4K) with pin_memory=True, and uses a 5-thread
+    HDF5 WorkQueue that leaks >140 GB RAM and stalls H100 GPUs at ~3.5 pairs/s.
+    Preloads features ONCE (on GPU VRAM when <=25% of VRAM, else host RAM), passes image_size
+    directly to LightGlue(mp=True, flash=True), and writes matches through one open HDF5 handle
+    using hloc's exact matches0 (int16) + matching_scores0 (float16) schema.
+    """
+    import h5py  # type: ignore
+    import torch  # type: ignore
+    from tqdm import tqdm  # type: ignore
+    from hloc.match_features import find_unique_new_pairs  # type: ignore
+    from hloc.utils.parsers import names_to_pair, parse_retrieval  # type: ignore
+    from lightglue import LightGlue  # type: ignore
+
+    pairs_dict = parse_retrieval(pairs_path)
+    raw_pairs = [(q, r) for q, rs in pairs_dict.items() for r in rs]
+    pairs = find_unique_new_pairs(raw_pairs, matches_h5 if matches_h5.exists() else None)
+    if not pairs:
+        print(f"[hloc-fast] All pairs already present in {matches_h5.name}; skipping LightGlue.", flush=True)
+        return matches_h5
+
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    use_amp = device == "cuda"
+    model_conf = match_conf.get("model", {})
+    lg_features = str(model_conf.get("features", "aliked"))
+    model = (
+        LightGlue(
+            features=lg_features,
+            depth_confidence=float(model_conf.get("depth_confidence", 0.95)),
+            width_confidence=float(model_conf.get("width_confidence", 0.99)),
+            mp=use_amp,
+            flash=use_amp,
+        )
+        .eval()
+        .to(device)
+    )
+
+    needed = sorted({name for pair in pairs for name in pair})
+    keep_on_gpu = False
+    if device == "cuda":
+        total_vram = torch.cuda.get_device_properties(0).total_memory
+        est_bytes = feat_h5.stat().st_size * 2
+        keep_on_gpu = est_bytes < int(total_vram * 0.25)
+
+    feats_cache: dict[str, tuple[torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+    desc_dtype = torch.float16 if use_amp else torch.float32
+    with h5py.File(str(feat_h5), "r", libver="latest") as f_in:
+        for name in needed:
+            grp = f_in[name]
+            kpts_np = np.asarray(grp["keypoints"][:], dtype=np.float32)  # [M, 2]
+            desc_np = np.asarray(grp["descriptors"][:], dtype=np.float32)  # [D, M] in hloc
+            if desc_np.ndim == 2 and desc_np.shape[1] == len(kpts_np):
+                desc_np = desc_np.T  # -> [M, D] expected by LightGlue
+            desc_np = np.ascontiguousarray(desc_np)
+            if "image_size" in grp:
+                size_np = np.asarray(grp["image_size"][:], dtype=np.float32)  # [W, H]
+            else:
+                size_np = np.array([1.0, 1.0], dtype=np.float32)
+
+            kpts_t = torch.from_numpy(kpts_np).unsqueeze(0)
+            desc_t = torch.from_numpy(desc_np).to(dtype=desc_dtype).unsqueeze(0).contiguous()
+            size_t = torch.from_numpy(size_np).unsqueeze(0)
+            if keep_on_gpu:
+                kpts_t = kpts_t.to(device)
+                desc_t = desc_t.to(device)
+                size_t = size_t.to(device)
+            feats_cache[name] = (kpts_t, desc_t, size_t)
+
+    loc_str = "GPU VRAM" if keep_on_gpu else "host RAM"
+    print(
+        f"[hloc-fast] Preloaded {len(feats_cache)} feature sets into {loc_str}; "
+        f"matching {len(pairs)} pairs with LightGlue({lg_features}, mp={use_amp}, flash={use_amp}).",
+        flush=True,
+    )
+
+    matches_h5.parent.mkdir(parents=True, exist_ok=True)
+    with h5py.File(str(matches_h5), "a", libver="latest") as f_out, torch.inference_mode():
+        for idx, (name0, name1) in enumerate(tqdm(pairs, smoothing=0.1), start=1):
+            k0, d0, s0 = feats_cache[name0]
+            k1, d1, s1 = feats_cache[name1]
+            m0_len = int(k0.shape[1])
+            n1_len = int(k1.shape[1])
+            if m0_len == 0 or n1_len == 0:
+                matches_np = np.full(m0_len, -1, dtype=np.int16)
+                scores_np = np.zeros(m0_len, dtype=np.float16)
+            else:
+                if not keep_on_gpu:
+                    k0 = k0.to(device, non_blocking=True)
+                    d0 = d0.to(device, non_blocking=True)
+                    s0 = s0.to(device, non_blocking=True)
+                    k1 = k1.to(device, non_blocking=True)
+                    d1 = d1.to(device, non_blocking=True)
+                    s1 = s1.to(device, non_blocking=True)
+                pred = model(
+                    {
+                        "image0": {"keypoints": k0, "descriptors": d0, "image_size": s0},
+                        "image1": {"keypoints": k1, "descriptors": d1, "image_size": s1},
+                    }
+                )
+                matches_np = pred["matches0"][0].to(dtype=torch.int16).cpu().numpy()
+                scores_np = pred["matching_scores0"][0].to(dtype=torch.float16).cpu().numpy()
+
+            pair_key = names_to_pair(name0, name1)
+            if pair_key in f_out:
+                del f_out[pair_key]
+            grp = f_out.create_group(pair_key)
+            grp.create_dataset("matches0", data=matches_np)
+            grp.create_dataset("matching_scores0", data=scores_np)
+            if idx % 2000 == 0:
+                f_out.flush()
+
+    del feats_cache, model
+    if device == "cuda":
+        torch.cuda.empty_cache()
+    return matches_h5
+
+
+def _import_matches_fast(
+    image_ids: dict[str, int],
+    db,
+    pairs_all_path: Path,
+    matches_h5: Path,
+    min_tentative_matches: int = 15,
+) -> tuple[int, int]:
+    """Import hloc matches into an open pycolmap.Database using one single HDF5 file handle."""
+    import h5py  # type: ignore
+    from tqdm import tqdm  # type: ignore
+    from hloc.utils.io import find_pair  # type: ignore
+
+    lines = [ln.split() for ln in pairs_all_path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    matched: set[tuple[int, int]] = set()
+    written = 0
+    skipped_low = 0
+    with h5py.File(str(matches_h5), "r", libver="latest") as f_mat:
+        for parts in tqdm(lines, desc="Importing matches", smoothing=0.1):
+            if len(parts) != 2:
+                continue
+            name0, name1 = parts[0], parts[1]
+            if name0 not in image_ids or name1 not in image_ids:
+                continue
+            id0, id1 = image_ids[name0], image_ids[name1]
+            pair_id = (id0, id1) if id0 < id1 else (id1, id0)
+            if pair_id in matched:
+                continue
+            matched.add(pair_id)
+            pair_key, reverse = find_pair(f_mat, name0, name1)
+            m0 = f_mat[pair_key]["matches0"][:]
+            idx = np.where(m0 != -1)[0]
+            if len(idx) < min_tentative_matches:
+                skipped_low += 1
+                continue
+            matches = np.stack([idx, m0[idx]], axis=-1).astype(np.uint32, copy=False)
+            if reverse:
+                matches = np.ascontiguousarray(np.flip(matches, axis=-1))
+            db.write_matches(id0, id1, matches)
+            written += 1
+    return written, skipped_low
+
+
 def _populate_colmap_db_pycolmap(
     db_path: Path,
     images_dir: Path,
@@ -268,6 +439,7 @@ def _populate_colmap_db_pycolmap(
     Avoids raw SQLite camera deletion (which breaks COLMAP 4.x rigs/rig_sensors/frames foreign keys)
     and supports hloc@main's open `pycolmap.Database` signature for import_features/import_matches.
     """
+    import contextlib
     import inspect
     import pycolmap  # type: ignore
     from hloc.triangulation import import_features, import_matches  # type: ignore
@@ -311,8 +483,19 @@ def _populate_colmap_db_pycolmap(
         feat_params = list(inspect.signature(import_features).parameters.keys())
         uses_open_db = len(feat_params) >= 2 and feat_params[1] in {"db", "database"}
         if uses_open_db:
-            import_features(image_ids, db, feat_h5)
-            import_matches(image_ids, db, pairs_all_path, matches_h5)
+            tx_ctx = (
+                pycolmap.DatabaseTransaction(db)
+                if hasattr(pycolmap, "DatabaseTransaction")
+                else contextlib.nullcontext()
+            )
+            with tx_ctx:
+                import_features(image_ids, db, feat_h5)
+                written, skipped_low = _import_matches_fast(image_ids, db, pairs_all_path, matches_h5)
+            print(
+                f"[hloc-fast] Imported {written} match pairs into COLMAP DB "
+                f"(skipped {skipped_low} pairs with <15 tentative matches).",
+                flush=True,
+            )
 
     if not uses_open_db:
         import_features(image_ids, db_path, feat_h5)
@@ -328,7 +511,7 @@ def main() -> None:
     p.add_argument("--work-dir", required=True)
     p.add_argument("--db-path", required=True)
     p.add_argument("--modality-json", required=True)
-    p.add_argument("--top-k", type=int, default=40)
+    p.add_argument("--top-k", type=int, default=20)
     p.add_argument("--max-bridge-pairs", type=int, default=400)
     args = p.parse_args()
 
@@ -397,12 +580,22 @@ def main() -> None:
     dropped = _filter_keypoints_with_masks(feat_h5, masks_dir)
     print(f"[hloc] Extracted {feat_key} features; filtered {dropped} masked dynamic/sky keypoints.")
 
-    matches_h5 = match_features.main(
-        match_features.confs[match_key],
-        pairs_all_path,
-        features=feat_h5,
-        matches=work_dir / "matches_lightglue.h5",
-    )
+    match_conf = match_features.confs[match_key]
+    matches_out = work_dir / "matches_lightglue.h5"
+    try:
+        matches_h5 = _run_fast_lightglue_matching(
+            match_conf,
+            pairs_all_path,
+            feat_h5,
+            matches_out,
+        )
+    except ImportError:
+        matches_h5 = match_features.main(
+            match_conf,
+            pairs_all_path,
+            features=feat_h5,
+            matches=work_dir / "matches_lightglue.h5",
+        )
 
     # 4. RoMa v2 dense air-to-ground bridge on top street<->drone pairs
     unique_bridge = list(dict.fromkeys(bridge_pairs))[: args.max_bridge_pairs]
@@ -571,7 +764,7 @@ def _build_sfm_script(zone: ZoneConfig, workdir: Path) -> str:
     if use_hloc:
         lines.extend(
             [
-                "# Primary matching backend: hloc (ALIKED + LightGlue + MegaLoc top-K=40 + RoMa v2 air-to-ground bridge)",
+                "# Primary matching backend: hloc (ALIKED + fast GPU-resident LightGlue + MegaLoc top-K=20 + RoMa v2 air-to-ground bridge)",
                 'if python3 -c "import hloc" >/dev/null 2>&1; then',
                 f'  python3 "{hloc_script}" \\',
                 '    --images-dir "$IMAGES_DIR" \\',
@@ -579,7 +772,7 @@ def _build_sfm_script(zone: ZoneConfig, workdir: Path) -> str:
                 f'    --work-dir "{hloc_dir}" \\',
                 '    --db-path "$DB" \\',
                 f'    --modality-json "{modality_json}" \\',
-                "    --top-k 40 \\",
+                "    --top-k 20 \\",
                 "    --max-bridge-pairs 400",
                 "  # Run COLMAP geometric verification on imported hloc + RoMa v2 matches",
                 '  if colmap geometric_verifier -h >/dev/null 2>&1; then',

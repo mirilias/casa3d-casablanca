@@ -981,6 +981,10 @@ class TestCasa3DPipeline(unittest.TestCase):
             self.assertIn("inspect.signature(import_features)", bridge_src)
             self.assertIn("features=feat_h5,", bridge_src)
             self.assertIn('matches=work_dir / "matches_lightglue.h5"', bridge_src)
+            self.assertIn("def _run_fast_lightglue_matching(", bridge_src)
+            self.assertIn("def _import_matches_fast(", bridge_src)
+            self.assertIn("DatabaseTransaction", bridge_src)
+            self.assertIn("casa3d_masks_filtered", bridge_src)
 
             sfm_sh = (work / "03_poses" / "run_sfm_glomap.sh").read_text(encoding="utf-8")
             self.assertIn("ALIGNED_TO_Z_UP=0", sfm_sh)
