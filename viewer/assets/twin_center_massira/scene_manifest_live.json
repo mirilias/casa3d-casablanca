@@ -15,9 +15,9 @@
     "label": "Carrefour Twin Center (Zerktouni × Massira Al Khadra)"
   },
   "rad_lod_url": null,
-  "spz_url": "./assets/twin_center_massira/twin_center_massira.spz",
-  "fast_spz_url": "./assets/twin_center_massira/twin_center_massira_fast.spz",
-  "splat_url": "./assets/twin_center_massira/twin_center_massira.spz",
+  "spz_url": "./assets/twin_center_massira/twin_center_massira_v2.spz",
+  "fast_spz_url": "./assets/twin_center_massira/twin_center_massira_fast_v2.spz",
+  "splat_url": "./assets/twin_center_massira/twin_center_massira_v2.spz",
   "sog_url": null,
   "fallback_ply_url": null,
   "osm_massing_obj_url": "./assets/twin_center_massira/massing_enu.obj",
