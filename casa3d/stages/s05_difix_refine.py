@@ -543,9 +543,9 @@ def cmd_distill(args: argparse.Namespace) -> None:
     for k in params.keys():
         base_lr = lr_map.get(k, 1e-4)
         if use_selective:
-            opt = SelectiveAdam([{"params": [params[k]], "lr": base_lr, "name": k}], eps=1e-15)
+            opt = SelectiveAdam([{"params": [params[k]], "lr": base_lr, "name": k}], eps=1e-15, betas=(0.9, 0.999))
         else:
-            opt = torch.optim.Adam([{"params": [params[k]], "lr": base_lr, "name": k}], eps=1e-15)
+            opt = torch.optim.Adam([{"params": [params[k]], "lr": base_lr, "name": k}], eps=1e-15, betas=(0.9, 0.999))
         optimizers[k] = opt
         schedulers.append(torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=max(steps, 1), eta_min=base_lr * 0.15))
 
