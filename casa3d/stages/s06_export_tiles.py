@@ -275,11 +275,24 @@ def prune_enu(
         keep &= (np.abs(x) < max_abs_coord) & (np.abs(y) < max_abs_coord) & (np.abs(z) < max_abs_coord)
         if bbox is not None:
             min_e, max_e, min_n, max_n, min_u, max_u = bbox
-            keep &= (
+            in_bbox = (
                 (x >= min_e) & (x <= max_e)
                 & (y >= min_n) & (y <= max_n)
                 & (z >= min_u) & (z <= max_u)
             )
+            base_n = int(keep.sum())
+            kept_bbox_n = int((keep & in_bbox).sum())
+            if base_n > 0 and kept_bbox_n >= max(1000, int(0.25 * base_n)):
+                keep &= in_bbox
+            elif base_n > 0:
+                print(
+                    f"[prune_enu] Fixed ENU bbox retained only {kept_bbox_n}/{base_n} splats "
+                    "(non-metric/shifted SfM frame); applying robust percentile bounds instead."
+                )
+                for coord in (x, y, z):
+                    p01, p99 = np.percentile(coord[keep], [1.0, 99.0])
+                    pad = max(float(p99 - p01) * 0.5, 5.0)
+                    keep &= (coord >= p01 - pad) & (coord <= p99 + pad)
 
     # 4. Opacity cutoff (handles both standard logit 'opacity' and SplatTransform 'opacity_linear')
     if min_opacity > 0.0:

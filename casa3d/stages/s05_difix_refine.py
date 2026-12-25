@@ -273,11 +273,11 @@ def cmd_render(args: argparse.Namespace) -> None:
     device = "cuda" if torch.cuda.is_available() else "cpu"
     ckpt = torch.load(str(ckpt_path), map_location=device, weights_only=False)
     splats = ckpt["splats"]
-    means = splats["means"].to(device)
-    quats = splats["quats"].to(device)
-    scales = torch.exp(splats["scales"].to(device))
-    opacities = torch.sigmoid(splats["opacities"].to(device))
-    colors = torch.cat([splats["sh0"].to(device), splats["shN"].to(device)], dim=1)
+    means = splats["means"].to(device).float()
+    quats = splats["quats"].to(device).float()
+    scales = torch.exp(splats["scales"].to(device).float())
+    opacities = torch.sigmoid(splats["opacities"].to(device).float())
+    colors = torch.cat([splats["sh0"].to(device).float(), splats["shN"].to(device).float()], dim=1)
     sh_degree = int(round(math.sqrt(colors.shape[1]) - 1))
 
     with_ut = bool(latest.get("with_ut", True))
@@ -299,21 +299,80 @@ def cmd_render(args: argparse.Namespace) -> None:
     W, H = int(args.width), int(args.height)
     pairs: list[dict[str, Any]] = []
 
+    # Check whether metric ENU target poses lie near the normalized training corridor; if Stage 3
+    # fell back to non-metric SfM scale, anchor perturbations & 360 deg yaw sweeps directly onto train_c2ws.
+    train_pos = train_c2ws[:, :3, 3]
+    train_center = np.median(train_pos, axis=0)
+    train_radius = float(max(np.percentile(np.linalg.norm(train_pos - train_center[None, :], axis=-1), 95), 1e-2))
+    sample_targets = []
+    for v in views[: min(16, len(views))]:
+        c2w_t = _transform_c2w(
+            T_norm,
+            _look_at_c2w_opencv(
+                np.asarray(v["position_enu_m"], dtype=np.float64),
+                np.asarray(v["look_at_enu_m"], dtype=np.float64),
+                np.asarray(v.get("up_enu", [0.0, 0.0, 1.0]), dtype=np.float64),
+            ),
+        )
+        sample_targets.append(c2w_t[:3, 3])
+    use_corridor_anchor = False
+    if sample_targets:
+        med_tgt_dist = float(np.median(np.linalg.norm(np.asarray(sample_targets) - train_center[None, :], axis=-1)))
+        if med_tgt_dist > 3.0 * train_radius:
+            use_corridor_anchor = True
+            print(
+                f"[Difix3D+ render] Non-metric SfM corridor detected (target_dist={med_tgt_dist:.2f} > 3x radius={train_radius:.2f}); "
+                "anchoring sidewalk shifts, oblique lifts & 360 deg sweeps directly on normalized corridor cameras."
+            )
+
     with torch.inference_mode():
-        for view in views:
-            pos_enu = np.asarray(view["position_enu_m"], dtype=np.float64)
-            tgt_enu = np.asarray(view["look_at_enu_m"], dtype=np.float64)
-            up_enu = np.asarray(view.get("up_enu", [0.0, 0.0, 1.0]), dtype=np.float64)
+        n_views = max(1, len(views))
+        for v_idx, view in enumerate(views):
             fov = float(view.get("fov_deg", 52.0))
+            if use_corridor_anchor:
+                anchor_i = int(round((v_idx / max(1, n_views - 1)) * (len(train_c2ws) - 1)))
+                ref_local_idx = max(0, min(len(train_c2ws) - 1, anchor_i))
+                ref_global_idx = int(train_indices[ref_local_idx])
+                ref_c2w = train_c2ws[ref_local_idx].copy()
+                ref_img_path = parser.image_paths[ref_global_idx]
 
-            c2w_enu = _look_at_c2w_opencv(pos_enu, tgt_enu, up_enu)
-            c2w_target = _transform_c2w(T_norm, c2w_enu)
-            ref_local_idx = _find_nearest_train_index(train_c2ws, c2w_target)
-            ref_global_idx = int(train_indices[ref_local_idx])
-            ref_c2w = train_c2ws[ref_local_idx]
-            ref_img_path = parser.image_paths[ref_global_idx]
+                ring = view.get("ring", "corridor")
+                right_ax = ref_c2w[:3, 0]
+                down_ax = ref_c2w[:3, 1]
+                fwd_ax = ref_c2w[:3, 2]
+                c2w_target = ref_c2w.copy()
+                if ring == "pano_360_sweep":
+                    yaw_rad = math.radians(float(view.get("yaw_deg", (v_idx % 8) * 45.0)))
+                    # Rotate camera yaw around local up (-down_ax) by Rodrigues formula
+                    u = -down_ax / max(float(np.linalg.norm(down_ax)), 1e-9)
+                    ux, uy, uz = float(u[0]), float(u[1]), float(u[2])
+                    K_skew = np.array([[0.0, -uz, uy], [uz, 0.0, -ux], [-uy, ux, 0.0]], dtype=np.float64)
+                    R_yaw = np.eye(3) + math.sin(yaw_rad) * K_skew + (1.0 - math.cos(yaw_rad)) * (K_skew @ K_skew)
+                    c2w_target[:3, :3] = R_yaw @ ref_c2w[:3, :3]
+                    c2w_target[:3, 3] = ref_c2w[:3, 3] - down_ax * (0.015 * train_radius)
+                elif ring == "facade_oblique":
+                    side = 1.0 if (v_idx % 2 == 0) else -1.0
+                    c2w_target[:3, 3] = ref_c2w[:3, 3] + side * right_ax * (0.05 * train_radius) - down_ax * (0.06 * train_radius)
+                elif ring == "aerial_bridge":
+                    side = 1.0 if (v_idx % 2 == 0) else -1.0
+                    c2w_target[:3, 3] = ref_c2w[:3, 3] + side * right_ax * (0.07 * train_radius) - down_ax * (0.12 * train_radius)
+                else:
+                    side = 1.0 if (v_idx % 2 == 0) else -1.0
+                    c2w_target[:3, 3] = ref_c2w[:3, 3] + side * right_ax * (0.035 * train_radius) + fwd_ax * (0.015 * train_radius)
+                c2w_novel = _slerp_se3(ref_c2w, c2w_target, shift_alpha)
+            else:
+                pos_enu = np.asarray(view["position_enu_m"], dtype=np.float64)
+                tgt_enu = np.asarray(view["look_at_enu_m"], dtype=np.float64)
+                up_enu = np.asarray(view.get("up_enu", [0.0, 0.0, 1.0]), dtype=np.float64)
 
-            c2w_novel = _slerp_se3(ref_c2w, c2w_target, shift_alpha)
+                c2w_enu = _look_at_c2w_opencv(pos_enu, tgt_enu, up_enu)
+                c2w_target = _transform_c2w(T_norm, c2w_enu)
+                ref_local_idx = _find_nearest_train_index(train_c2ws, c2w_target)
+                ref_global_idx = int(train_indices[ref_local_idx])
+                ref_c2w = train_c2ws[ref_local_idx]
+                ref_img_path = parser.image_paths[ref_global_idx]
+                c2w_novel = _slerp_se3(ref_c2w, c2w_target, shift_alpha)
+
             K = _build_K(W, H, fov)
 
             viewmat = torch.from_numpy(np.linalg.inv(c2w_novel)).float().to(device)[None]
@@ -329,7 +388,7 @@ def cmd_render(args: argparse.Namespace) -> None:
                 width=W,
                 height=H,
                 sh_degree=sh_degree,
-                packed=True,
+                packed=not with_eval3d,
                 with_ut=with_ut,
                 with_eval3d=with_eval3d,
             )
@@ -517,7 +576,7 @@ def cmd_distill(args: argparse.Namespace) -> None:
             width=W,
             height=H,
             sh_degree=sh_degree,
-            packed=True,
+            packed=not with_eval3d,
             with_ut=with_ut,
             with_eval3d=with_eval3d,
         )
