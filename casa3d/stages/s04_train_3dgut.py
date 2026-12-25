@@ -512,13 +512,14 @@ def _patch_simple_trainer(src: str) -> str:
         '            sd_splats = ckpt_data["splats"]\n'
         '            for k in list(self.splats.keys()):\n'
         '                if k in sd_splats:\n'
-        '                    t = sd_splats[k].to(device)\n'
+        '                    t = sd_splats[k].to(device=device, dtype=self.splats[k].dtype)\n'
         '                    self.splats[k] = torch.nn.Parameter(t)\n'
-        '                    if k in self.optimizers:\n'
-        '                        self.optimizers[k].param_groups[0]["params"] = [self.splats[k]]\n'
-        '                        self.optimizers[k].state.clear()\n'
         '            self.scene = GaussianScene.from_splats(self.splats, id="scene")\n'
         '            self.splats = self.scene.splats\n'
+        '            for k in list(self.splats.keys()):\n'
+        '                if k in self.optimizers:\n'
+        '                    self.optimizers[k].param_groups[0]["params"] = [self.splats[k]]\n'
+        '                    self.optimizers[k].state.clear()\n'
         '            self.stage = Stage()\n'
         '            self.stage.add_scene(self.scene, self.rasterize_splats)\n'
         '            if isinstance(self.cfg.strategy, DefaultStrategy):\n'
@@ -687,6 +688,21 @@ def _patch_simple_trainer(src: str) -> str:
     )
     if old_after_lerp in src:
         src = src.replace(old_after_lerp, new_after_lerp, 1)
+
+    # 7. Guard optional PPISP PDF report plotting (upstream ppisp/report.py crashes with 1D traj IndexError on 1-image cameras)
+    old_ppisp_rep = (
+        '        runner.train()\n'
+        '        runner.export_ppisp_reports()'
+    )
+    new_ppisp_rep = (
+        '        runner.train()\n'
+        '        try:\n'
+        '            runner.export_ppisp_reports()\n'
+        '        except Exception as _ppisp_exc:\n'
+        '            print(f"[Casa3D] Warning: skipped optional PPISP PDF report ({_ppisp_exc})")'
+    )
+    if old_ppisp_rep in src:
+        src = src.replace(old_ppisp_rep, new_ppisp_rep, 1)
 
     return src
 
