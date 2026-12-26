@@ -367,11 +367,11 @@
 
   <!-- Cinema Loading Curtain -->
   <div id="loading-curtain">
-    <div class="loader-mark">CASA3D × CHAJARATI · JUMEAU NUMÉRIQUE LOD3</div>
-    <div class="loader-title">Casablanca — Twin Center &amp; Bd Al Massira</div>
-    <p class="loader-sub">Initialisation du jumeau numérique architectural 3D (1:1 · 20 arbres &amp; fosses Chajarati · 60 FPS)</p>
+    <div class="loader-mark">CASA3D × CHAJARATI · PHOTO-TWIN SOLIDE 4K</div>
+    <div class="loader-title">Casablanca — Pilote 100 m Twin Center</div>
+    <p class="loader-sub">Chargement du maillage 3D solide photo-texturé 4×4K (zéro Gaussian Splatting · 60 FPS)</p>
     <div class="loader-bar-wrap"><div class="loader-bar-fill" id="loader-fill"></div></div>
-    <div class="loader-status" id="loader-status">Préparation des façades PBR &amp; fosses 3D…</div>
+    <div class="loader-status" id="loader-status">Chargement des vraies façades &amp; commerces 4K…</div>
   </div>
 
   <!-- Zen Restore Button -->
@@ -381,11 +381,11 @@
   <header class="brand-pill">
     <div class="brand-icon" aria-hidden="true">🏙️</div>
     <div>
-      <h1>Casa 3D<span class="brand-sub"> · Twin Center</span></h1>
+      <h1>Casa 3D<span class="brand-sub"> · Pilote 100 m</span></h1>
       <div class="brand-meta">
-        <span id="splat-badge">Jumeau Hybride LOD3 · 1:1</span>
+        <span id="splat-badge">Photo-Twin 4K Solide · 1:1</span>
         <span class="sep">·</span>
-        <span>Maarif × Anfa</span>
+        <span>Twin Center × Massira</span>
       </div>
     </div>
   </header>
@@ -394,7 +394,7 @@
   <nav class="top-actions" aria-label="Actions interactives">
     <div class="pill-group">
       <button id="toggle-chajarati" class="chip-btn active-emerald" title="Afficher les arbres, fosses & fiches Chajarati">🌴<span class="btn-lbl"> Chajarati</span></button>
-      <button id="toggle-ruler" class="chip-btn" title="Cliquer 2 points au sol pour mesurer en mètres">📏<span class="btn-lbl"> Mesurer</span></button>
+      <button id="toggle-ruler" class="chip-btn" title="Cliquer 2 points sur une façade ou au sol pour mesurer en mètres">📏<span class="btn-lbl"> Mesurer</span></button>
     </div>
     <div class="pill-group">
       <button data-mood="day" class="chip-btn active" title="Ciel Atlantique Jour">☀️</button>
@@ -413,7 +413,7 @@
   <!-- Chajarati Status Filter Bar -->
   <div id="chajarati-bar" class="chajarati-bar">
     <span style="font-size:11px;font-weight:600;color:#6ee7b7;margin-right:2px;">Chajarati :</span>
-    <button class="filter-pill active" data-tree-filter="all">Tous (20)</button>
+    <button class="filter-pill active" data-tree-filter="all">Tous</button>
     <button class="filter-pill" data-tree-filter="sain">Sains</button>
     <button class="filter-pill" data-tree-filter="arroser">À arroser</button>
     <button class="filter-pill" data-tree-filter="elaguer">À élaguer</button>
@@ -423,7 +423,7 @@
   <section id="tree-card" class="tree-card" aria-live="polite">
     <div class="tree-card-head">
       <div>
-        <div class="tree-id" id="tc-id">CAS-MAA-014</div>
+        <div class="tree-id" id="tc-id">CAS-TWIN-001</div>
         <div class="tree-name" id="tc-common">Palmier éventail du Mexique</div>
         <div class="tree-latin" id="tc-species">Washingtonia robusta</div>
       </div>
@@ -432,11 +432,11 @@
     <div id="tc-status" class="status-chip sain">● Sain · Fosse &amp; collet conformes</div>
     <div class="tree-metrics">
       <div class="metric-box"><div class="metric-k">Hauteur / Tronc</div><div class="metric-v" id="tc-height">11,4 m · Ø 42 cm</div></div>
-      <div class="metric-box"><div class="metric-k">Fosse (1:1)</div><div class="metric-v" id="tc-pit">1,90 m · Grille fonte</div></div>
-      <div class="metric-box"><div class="metric-k">État Fosse / Sol</div><div class="metric-v" id="tc-grate">Intacte · 71 % hum.</div></div>
-      <div class="metric-box"><div class="metric-k">Arrosage / Élagage</div><div class="metric-v" id="tc-irrigation">Goutte-à-goutte · Oct. 26</div></div>
+      <div class="metric-box"><div class="metric-k">Fosse (1:1)</div><div class="metric-v" id="tc-pit">1,85 m · Grille fonte</div></div>
+      <div class="metric-box"><div class="metric-k">État Fosse / Sol</div><div class="metric-v" id="tc-grate">Intacte · 68 % hum.</div></div>
+      <div class="metric-box"><div class="metric-k">Arrosage / Élagage</div><div class="metric-v" id="tc-irrigation">Goutte-à-goutte · Nov. 26</div></div>
     </div>
-    <div style="font-size:11px;color:var(--muted);" id="tc-zone">Secteur : Bd Al Massira Nord (Est)</div>
+    <div style="font-size:11px;color:var(--muted);" id="tc-zone">Secteur : Pilote 100 m Twin Center ↔ Massira</div>
     <div class="card-actions">
       <button id="tc-zoom-pit-btn" class="cta-secondary">🔍 Zoom Fosse (1 m)</button>
       <button id="tc-report-btn" class="cta-btn">Ticket Chajarati</button>
@@ -448,7 +448,8 @@
     <div class="section">
       <label class="label" for="zone-select">Boulevard / Zone</label>
       <select id="zone-select">
-        <option value="twin_center_massira">Twin Center → Bd Al Massira Al Khadra (Maarif)</option>
+        <option value="pilot_100m_twin">Pilote 100 m — Twin Center ↔ Massira (Photo-Twin 4K Solide)</option>
+        <option value="twin_center_massira">Corridor 420 m — Twin Center → ONOMO (Maquette LOD3)</option>
         <option value="casa_anfa_cfc">Casa Anfa / CFC → Anfa Park</option>
       </select>
     </div>
@@ -456,8 +457,8 @@
     <div class="section">
       <span class="label">Moteur 3D &amp; Navigation</span>
       <div class="grid-2">
-        <button id="toggle-hybrid" class="active" title="Jumeau architectural LOD3 PBR + fosses 3D">Jumeau LOD3</button>
-        <button id="toggle-splat-v1" title="Charger le nuage brut 3DGS V1 (2,91M splats)">Nuage 3DGS V1</button>
+        <button id="toggle-hybrid" class="active" title="Afficher/masquer le maillage solide 4K & arbres 3D">Jumeau 3D</button>
+        <button id="toggle-splat-v1" title="Charger le nuage brut 3DGS V1 (comparaison)">Nuage 3DGS V1</button>
       </div>
       <div class="grid-2" style="margin-top: 6px;">
         <button data-nav="orbit" class="active">Mode Orbite</button>
@@ -470,8 +471,8 @@
       </div>
       <div class="slider-row">
         <span>FOV</span>
-        <input id="fov-slider" type="range" min="32" max="82" value="50" />
-        <strong id="fov-value">50°</strong>
+        <input id="fov-slider" type="range" min="32" max="82" value="52" />
+        <strong id="fov-value">52°</strong>
       </div>
       <p class="hint" id="nav-hint">Touchez directement un palmier ou sa fosse en 3D pour ouvrir sa fiche Chajarati.</p>
     </div>
@@ -479,7 +480,7 @@
     <div class="section">
       <span class="label">Optique &amp; Rendu Cinéma</span>
       <div class="grid-2">
-        <button id="toggle-aces" class="active">ACES Filmic</button>
+        <button id="toggle-aces">ACES Filmic</button>
         <button id="toggle-haze" class="active">Brume Côtière</button>
         <button id="toggle-dof">DoF Optique</button>
         <button id="toggle-quality" title="Qualité du nuage 3DGS V1 si activé">3DGS : Ultra</button>
@@ -501,7 +502,7 @@
         <button id="toggle-hud" title="Touche H">Mode Zen — Masquer tout (H)</button>
       </div>
       <div id="dropzone" class="dropzone">
-        Glissez un <strong>.rad</strong>, <strong>.spz</strong>, <strong>.sog</strong> ou <strong>.ply</strong> ici
+        Glissez un <strong>.glb</strong>, <strong>.rad</strong>, <strong>.spz</strong> ou <strong>.ply</strong> ici
       </div>
     </div>
   </aside>
@@ -515,7 +516,7 @@
 
   <!-- Discreet Bottom-Right Telemetry Pill -->
   <div class="telemetry" id="telemetry">
-    <strong id="status-text">Initialisation…</strong> · <span id="mode-text">Hybride LOD3 PBR</span> · <strong id="compass-text">Cap 000° N · Alt 11.5m</strong>
+    <strong id="status-text">Initialisation…</strong> · <span id="mode-text">Maillage Solide 4×4K Photo</span> · <strong id="compass-text">Cap 000° N · Alt 2.2m</strong>
   </div>
 
   <!-- Feedback Toast -->

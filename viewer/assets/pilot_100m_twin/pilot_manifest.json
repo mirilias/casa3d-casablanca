@@ -1,0 +1,119 @@
+{
+  "zone_id": "pilot_100m_twin",
+  "name": "Pilote 100 m — Twin Center ↔ Bd Al Massira (Photo-Twin Solide 4×4K)",
+  "district": "Maarif / Anfa, Casablanca",
+  "render_mode": "solid_photo_twin",
+  "glb_url": "./assets/pilot_100m_twin/pilot_100m_twin_solid.glb",
+  "bbox_rub": {
+    "x_min": -34.0,
+    "x_max": 44.0,
+    "y_min": -10.0,
+    "y_max": 100.0,
+    "z_min": -100.0,
+    "z_max": 44.0,
+    "corridor_length_m": 144.0
+  },
+  "ground_plane_y_abc": [
+    -0.002563526267641164,
+    0.0840925927921529,
+    0.9084594950786251
+  ],
+  "camera_presets": [
+    {
+      "id": "street_aller",
+      "name": "Aller → Twin Center",
+      "subtitle": "Perspective réelle 4K vers les tours Twin Center & commerces Massira",
+      "position_rub": [
+        5.2,
+        5.48,
+        26.0
+      ],
+      "target_rub": [
+        9.5,
+        11.5,
+        -64.0
+      ],
+      "fov": 54.0
+    },
+    {
+      "id": "street_retour",
+      "name": "Retour ← Massira",
+      "subtitle": "Vue sens retour depuis Twin Center vers Bd Al Massira",
+      "position_rub": [
+        6.2,
+        -0.38,
+        -46.0
+      ],
+      "target_rub": [
+        3.5,
+        8.92,
+        24.0
+      ],
+      "fov": 54.0
+    },
+    {
+      "id": "shops_west",
+      "name": "Vitrines Ouest",
+      "subtitle": "Gros plan réel 4K sur LC Waikiki, ALDO & façades Ouest",
+      "position_rub": [
+        7.5,
+        3.83,
+        4.0
+      ],
+      "target_rub": [
+        -7.0,
+        5.25,
+        -14.0
+      ],
+      "fov": 50.0
+    },
+    {
+      "id": "shops_east",
+      "name": "Twin Center & Est",
+      "subtitle": "Gros plan podium Twin Center, façades Est & passage piéton",
+      "position_rub": [
+        2.5,
+        1.99,
+        -18.0
+      ],
+      "target_rub": [
+        18.0,
+        8.49,
+        -52.0
+      ],
+      "fov": 52.0
+    },
+    {
+      "id": "oblique_mairie",
+      "name": "Vue Haute 16 m",
+      "subtitle": "Orbite libre en hauteur — maillage architectural solide 4×4K",
+      "position_rub": [
+        5.5,
+        16.09,
+        32.0
+      ],
+      "target_rub": [
+        8.5,
+        8.51,
+        -52.0
+      ],
+      "fov": 52.0
+    },
+    {
+      "id": "aerial_50m",
+      "name": "Aérienne 52 m",
+      "subtitle": "Vue d'ensemble Mairie du pilote 100 m & arbres Chajarati",
+      "position_rub": [
+        -22.0,
+        57.0,
+        48.0
+      ],
+      "target_rub": [
+        7.0,
+        4.03,
+        -34.0
+      ],
+      "fov": 50.0
+    }
+  ]
+}

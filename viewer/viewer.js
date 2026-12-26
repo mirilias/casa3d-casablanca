@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { createCasablancaHybridTwin } from './casablanca_twin.js';
 
 let SparkRenderer = null;
@@ -278,6 +279,8 @@ scene.add(grid);
 // ============================================================
 let currentManifest = null;
 let hybridTwin = null;
+let currentPhotoMesh = null;
+let photoMeshMaterials = [];
 let hybridEnabled = !requestedSplatMode;
 let splatV1Enabled = requestedSplatMode;
 let currentSplatMesh = null;
@@ -412,6 +415,20 @@ function syncAtmosphereToSplat() {
   }
 }
 
+function syncAtmosphereToPhotoMesh() {
+  const m = MOODS[currentMoodKey] || MOODS.day;
+  const [tr, tg, tb] = m.splatTint || [1, 1, 1];
+  const diffScale = currentMoodKey === 'night' ? 0.22 : (currentMoodKey === 'golden' ? 0.28 : 0.24);
+  const emIntensity = currentMoodKey === 'night' ? 0.38 : (currentMoodKey === 'golden' ? 0.72 : 0.78);
+  for (const mat of photoMeshMaterials) {
+    mat.color.setRGB(tr * diffScale, tg * diffScale, tb * diffScale);
+    if (mat.emissive) {
+      mat.emissive.setRGB(tr, tg, tb);
+      mat.emissiveIntensity = emIntensity;
+    }
+  }
+}
+
 function applyMood(moodKey) {
   currentMoodKey = MOODS[moodKey] ? moodKey : 'day';
   const m = MOODS[currentMoodKey];
@@ -437,6 +454,7 @@ function applyMood(moodKey) {
   rebuildSkyEnvironment();
   applyToneMapping();
   syncAtmosphereToSplat();
+  syncAtmosphereToPhotoMesh();
   requestRenderBurst(5);
 }
 
@@ -494,9 +512,10 @@ function flyToPreset(preset, { immediate = false } = {}) {
   }
   applyResponsiveFov(preset.fov || 50);
 
-  // If user clicks "Zoom Fosse 3D", automatically highlight CAS-MAA-014 tree fiche!
-  if (preset.id === 'pit_closeup' && currentManifest?.chajarati_trees) {
-    const t = currentManifest.chajarati_trees.find((tr) => tr.id === 'CAS-MAA-014');
+  // If user clicks "Zoom Fosse 3D", automatically highlight the focused Chajarati tree fiche!
+  if (preset.id === 'pit_closeup' && currentManifest?.chajarati_trees?.length) {
+    const targetId = preset.focus_tree_id || 'CAS-MAA-014';
+    const t = currentManifest.chajarati_trees.find((tr) => tr.id === targetId) || currentManifest.chajarati_trees[0];
     if (t) openTreeCard(t, { moveCamera: false });
   }
   requestRenderBurst(4);
@@ -821,18 +840,114 @@ function finishLoadingProgress() {
   }, 180);
 }
 
+function disposeCurrentPhotoMesh() {
+  if (!currentPhotoMesh) return;
+  scene.remove(currentPhotoMesh);
+  currentPhotoMesh.traverse((obj) => {
+    if (obj.isMesh) {
+      obj.geometry?.dispose();
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m) continue;
+        m.map?.dispose();
+        m.emissiveMap?.dispose();
+        m.dispose();
+      }
+    }
+  });
+  currentPhotoMesh = null;
+  photoMeshMaterials = [];
+}
+
 function updateModeBadges() {
+  const isPhotoTwin = currentManifest?.render_mode === 'solid_photo_twin' && Boolean(currentPhotoMesh);
   if (toggleHybridBtn) toggleHybridBtn.classList.toggle('active', hybridEnabled);
   if (toggleSplatV1Btn) toggleSplatV1Btn.classList.toggle('active', splatV1Enabled);
   if (toggleAcesBtn) toggleAcesBtn.classList.toggle('active', acesEnabled);
   if (splatBadgeEl) {
-    splatBadgeEl.textContent = splatV1Enabled
-      ? (hybridEnabled ? 'Hybride + 3DGS V1' : '3DGS V1 · 2,91 M')
-      : 'Jumeau LOD3 · 20 fosses 3D';
+    if (splatV1Enabled) {
+      splatBadgeEl.textContent = hybridEnabled ? 'Hybride + 3DGS V1' : '3DGS V1 · 2,91 M';
+    } else if (isPhotoTwin) {
+      const nTrees = currentManifest?.chajarati_trees?.length || 0;
+      splatBadgeEl.textContent = `Photo-Twin 4K Solide · ${nTrees} arbres 3D`;
+    } else {
+      splatBadgeEl.textContent = 'Jumeau LOD3 · 20 fosses 3D';
+    }
   }
   if (modeEl) {
-    modeEl.textContent = splatV1Enabled ? 'Spark 2.4 (3DGS V1)' : 'Hybride LOD3 PBR';
+    modeEl.textContent = splatV1Enabled
+      ? 'Spark 2.4 (3DGS V1)'
+      : (isPhotoTwin ? 'Maillage Solide 4×4K Photo' : 'Hybride LOD3 PBR');
   }
+}
+
+function loadPhotoTwinGlb(url, label = 'Photo-Twin 4K Solide') {
+  return new Promise((resolve) => {
+    disposeCurrentPhotoMesh();
+    startLoadingProgress(label, '4×4K GLB');
+    const loader = new GLTFLoader();
+    const maxAniso = Math.min(16, renderer.capabilities.getMaxAnisotropy?.() || 8);
+
+    loader.load(
+      url,
+      (gltf) => {
+        const root = gltf.scene;
+        root.name = 'casablanca_solid_photo_twin_glb';
+        photoMeshMaterials = [];
+        root.traverse((obj) => {
+          if (!obj.isMesh) return;
+          const srcMat = obj.material;
+          const tex = srcMat?.map || null;
+          if (tex) {
+            tex.colorSpace = THREE.SRGBColorSpace;
+            tex.anisotropy = maxAniso;
+            tex.needsUpdate = true;
+          }
+          // Photo-true baked daylight shader: ~78% true 4K photo albedo + ~24% subtle 3D directional shading & shadows
+          const photoMat = new THREE.MeshStandardMaterial({
+            map: tex,
+            color: new THREE.Color(0.24, 0.24, 0.24),
+            emissiveMap: tex,
+            emissive: new THREE.Color(0xffffff),
+            emissiveIntensity: 0.78,
+            roughness: 0.90,
+            metalness: 0.02,
+            side: THREE.DoubleSide,
+          });
+          obj.material = photoMat;
+          obj.receiveShadow = true;
+          obj.castShadow = false;
+          photoMeshMaterials.push(photoMat);
+        });
+        currentPhotoMesh = root;
+        currentPhotoMesh.visible = hybridEnabled;
+        scene.add(currentPhotoMesh);
+        syncAtmosphereToPhotoMesh();
+        statusEl.textContent = `Prêt (${label})`;
+        updateModeBadges();
+        requestRenderBurst(6);
+        finishLoadingProgress();
+        resolve(true);
+      },
+      (xhr) => {
+        if (xhr && xhr.total > 0 && loaderFill) {
+          const pct = Math.min(96, Math.round((xhr.loaded / xhr.total) * 92));
+          loaderFill.style.width = `${pct}%`;
+          if (loaderStatus) {
+            const mbLoaded = (xhr.loaded / (1024 * 1024)).toFixed(1);
+            const mbTot = (xhr.total / (1024 * 1024)).toFixed(1);
+            loaderStatus.textContent = `Chargement maillage photo 4K (${mbLoaded} / ${mbTot} Mo)…`;
+          }
+        }
+      },
+      (err) => {
+        console.error('GLTFLoader solid photo-twin failed:', err);
+        statusEl.textContent = 'Erreur chargement GLB';
+        finishLoadingProgress();
+        resolve(false);
+      }
+    );
+  });
 }
 
 function mountSplatMesh({ url, label, paged = false, splatScale = 1.0, sizeHint = '', fallback = null }) {
@@ -939,6 +1054,7 @@ async function loadZone(zoneId) {
     hybridTwin.dispose();
     hybridTwin = null;
   }
+  disposeCurrentPhotoMesh();
   disposeCurrentSplat();
   closeTreeCard();
   clearRuler();
@@ -974,8 +1090,10 @@ async function loadZone(zoneId) {
     if (idx === 0) flyToPreset(preset, { immediate: true });
   });
 
-  // Build crisp 1:1 LOD3 Casablanca Hybrid Twin (buildings, boulevard, 20 detailed 3D trees & tree pits)
-  hybridTwin = createCasablancaHybridTwin(manifest);
+  const isPhotoTwin = manifest.render_mode === 'solid_photo_twin' && Boolean(manifest.glb_url);
+
+  // In solid_photo_twin mode: mount ONLY the real-position Chajarati 3D trees & tree pits (NO procedural buildings!)
+  hybridTwin = createCasablancaHybridTwin(manifest, { treesOnly: isPhotoTwin });
   hybridTwin.root.visible = hybridEnabled;
   hybridTwin.setMoodLighting(currentMoodKey);
   hybridTwin.setChajaratiRingsVisible(true);
@@ -1006,7 +1124,11 @@ async function loadZone(zoneId) {
     );
   }
 
-  if (splatV1Enabled) {
+  if (isPhotoTwin && !splatV1Enabled) {
+    acesEnabled = false;
+    applyToneMapping();
+    await loadPhotoTwinGlb(manifest.glb_url, 'Pilote 100 m Photo-Twin 4K');
+  } else if (splatV1Enabled) {
     await mountManifestSplat(manifest);
   } else {
     statusEl.textContent = 'Prêt (Hybride LOD3)';
@@ -1052,8 +1174,15 @@ renderer.domElement.addEventListener('pointerup', (e) => {
   );
   raycaster.setFromCamera(ndc, camera);
 
-  // 1. 3D Distance Ruler takes priority when active
+  // 1. 3D Distance Ruler takes priority when active (raycasts solid photo-mesh first, then ground plane!)
   if (rulerEnabled) {
+    if (currentPhotoMesh && currentPhotoMesh.visible) {
+      const mHits = raycaster.intersectObject(currentPhotoMesh, true);
+      if (mHits.length > 0) {
+        addRulerPoint(mHits[0].point);
+        return;
+      }
+    }
     const hit = new THREE.Vector3();
     if (raycaster.ray.intersectPlane(groundPlane, hit)) addRulerPoint(hit);
     return;
@@ -1137,7 +1266,7 @@ toggleRulerBtn.addEventListener('click', () => {
   rulerEnabled = !rulerEnabled;
   toggleRulerBtn.classList.toggle('active', rulerEnabled);
   if (!rulerEnabled) clearRuler();
-  else showToast('Règle 3D active — touchez 2 points au sol pour mesurer');
+  else showToast('Règle 3D active — touchez 2 points sur une façade ou au sol pour mesurer');
 });
 
 toggleTourBtn.addEventListener('click', () => setGuidedTour(!guidedTourActive));
@@ -1173,6 +1302,7 @@ if (toggleHybridBtn) {
   toggleHybridBtn.addEventListener('click', () => {
     hybridEnabled = !hybridEnabled;
     if (hybridTwin) hybridTwin.root.visible = hybridEnabled;
+    if (currentPhotoMesh) currentPhotoMesh.visible = hybridEnabled;
     updateModeBadges();
     requestRenderBurst(4);
   });
@@ -1187,9 +1317,10 @@ if (toggleSplatV1Btn) {
       await mountManifestSplat(currentManifest);
     } else {
       disposeCurrentSplat();
-      acesEnabled = true;
+      const isPhotoTwin = currentManifest?.render_mode === 'solid_photo_twin' && Boolean(currentPhotoMesh);
+      acesEnabled = !isPhotoTwin;
       applyToneMapping();
-      statusEl.textContent = 'Prêt (Hybride LOD3)';
+      statusEl.textContent = isPhotoTwin ? 'Prêt (Photo-Twin 4K Solide)' : 'Prêt (Hybride LOD3)';
     }
     updateModeBadges();
     requestRenderBurst(4);
@@ -1290,6 +1421,7 @@ toggleWireBtn.addEventListener('click', (e) => {
   if (currentOsmGroup) {
     currentOsmGroup.traverse((c) => { if (c.isMesh && c.material) c.material.wireframe = wireframeEnabled; });
   }
+  for (const mat of photoMeshMaterials) mat.wireframe = wireframeEnabled;
   requestRenderBurst(3);
 });
 
@@ -1303,18 +1435,24 @@ toggleFlipBtn.addEventListener('click', (e) => {
   requestRenderBurst(4);
 });
 
-// Drag & Drop local .rad / .spz / .sog / .ply support
+// Drag & Drop local .glb / .rad / .spz / .sog / .ply support
 ['dragenter', 'dragover'].forEach((ev) =>
   dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.add('dragover'); })
 );
 ['dragleave', 'drop'].forEach((ev) =>
   dropzone.addEventListener(ev, (e) => { e.preventDefault(); dropzone.classList.remove('dragover'); })
 );
-dropzone.addEventListener('drop', (e) => {
+dropzone.addEventListener('drop', async (e) => {
   const file = e.dataTransfer?.files?.[0];
-  if (!file || !SplatMesh || !sparkRenderer) return;
+  if (!file) return;
   const lower = file.name.toLowerCase();
   const blobUrl = URL.createObjectURL(file);
+  if (lower.endsWith('.glb') || lower.endsWith('.gltf')) {
+    await loadPhotoTwinGlb(blobUrl, file.name);
+    currentBlobUrl = blobUrl;
+    return;
+  }
+  if (!SplatMesh || !sparkRenderer) return;
   splatV1Enabled = true;
   mountSplatMesh({ url: blobUrl, label: file.name, paged: lower.endsWith('.rad'), splatScale: 1.0 });
   currentBlobUrl = blobUrl;

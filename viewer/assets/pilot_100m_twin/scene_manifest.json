@@ -1,0 +1,584 @@
+{
+  "zone_id": "pilot_100m_twin",
+  "name": "Pilote 100 m — Twin Center ↔ Bd Al Massira (Photo-Twin Solide 4×4K)",
+  "district": "Maarif / Anfa, Casablanca",
+  "render_mode": "solid_photo_twin",
+  "glb_url": "./assets/pilot_100m_twin/pilot_100m_twin_solid.glb",
+  "bbox_rub": {
+    "x_min": -34.0,
+    "x_max": 44.0,
+    "y_min": -10.0,
+    "y_max": 100.0,
+    "z_min": -100.0,
+    "z_max": 44.0,
+    "corridor_length_m": 144.0
+  },
+  "ground_plane_y_abc": [
+    -0.002563526267641164,
+    0.0840925927921529,
+    0.9084594950786251
+  ],
+  "camera_presets": [
+    {
+      "id": "street_aller",
+      "name": "Aller → Twin Center",
+      "subtitle": "Perspective réelle 4K vers les tours Twin Center & commerces Massira",
+      "position_rub": [
+        5.2,
+        5.48,
+        26.0
+      ],
+      "target_rub": [
+        9.5,
+        11.5,
+        -64.0
+      ],
+      "fov": 54.0
+    },
+    {
+      "id": "street_retour",
+      "name": "Retour ← Massira",
+      "subtitle": "Vue sens retour depuis Twin Center vers Bd Al Massira",
+      "position_rub": [
+        6.2,
+        -0.38,
+        -46.0
+      ],
+      "target_rub": [
+        3.5,
+        8.92,
+        24.0
+      ],
+      "fov": 54.0
+    },
+    {
+      "id": "shops_west",
+      "name": "Vitrines Ouest",
+      "subtitle": "Gros plan réel 4K sur LC Waikiki, ALDO & façades Ouest",
+      "position_rub": [
+        7.5,
+        3.83,
+        4.0
+      ],
+      "target_rub": [
+        -7.0,
+        5.25,
+        -14.0
+      ],
+      "fov": 50.0
+    },
+    {
+      "id": "shops_east",
+      "name": "Twin Center & Est",
+      "subtitle": "Gros plan podium Twin Center, façades Est & passage piéton",
+      "position_rub": [
+        2.5,
+        1.99,
+        -18.0
+      ],
+      "target_rub": [
+        18.0,
+        8.49,
+        -52.0
+      ],
+      "fov": 52.0
+    },
+    {
+      "id": "oblique_mairie",
+      "name": "Vue Haute 16 m",
+      "subtitle": "Orbite libre en hauteur — maillage architectural solide 4×4K",
+      "position_rub": [
+        5.5,
+        16.09,
+        32.0
+      ],
+      "target_rub": [
+        8.5,
+        8.51,
+        -52.0
+      ],
+      "fov": 52.0
+    },
+    {
+      "id": "aerial_50m",
+      "name": "Aérienne 52 m",
+      "subtitle": "Vue d'ensemble Mairie du pilote 100 m & arbres Chajarati",
+      "position_rub": [
+        -22.0,
+        57.0,
+        48.0
+      ],
+      "target_rub": [
+        7.0,
+        4.03,
+        -34.0
+      ],
+      "fov": 50.0
+    },
+    {
+      "id": "pit_closeup",
+      "name": "Zoom Fosse CAS-TWIN-001",
+      "subtitle": "Inspection 3D réelle · Palmier éventail (Bd Al Massira) (Grille fonte ajourée)",
+      "position_rub": [
+        3.28,
+        1.99,
+        -8.36
+      ],
+      "target_rub": [
+        -0.32,
+        0.59,
+        -12.16
+      ],
+      "fov": 46.0,
+      "focus_tree_id": "CAS-TWIN-001"
+    }
+  ],
+  "chajarati_trees": [
+    {
+      "id": "CAS-TWIN-001",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        -0.32,
+        -0.11,
+        -12.16
+      ],
+      "height_m": 11.5,
+      "crown_radius_m": 1.4,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Grille fonte ajourée",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 69,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-002",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        -0.05,
+        -0.54,
+        -17.28
+      ],
+      "height_m": 12.8,
+      "crown_radius_m": 1.4,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Bordure granit Casablanca",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 76,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-003",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        12.74,
+        -1.09,
+        -23.41
+      ],
+      "height_m": 10.5,
+      "crown_radius_m": 1.4,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Bordure granit Casablanca",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 72,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-004",
+      "species": "Phoenix canariensis",
+      "common_name": "Palmier des Canaries (Twin Center)",
+      "position_rub": [
+        -0.45,
+        -3.29,
+        -49.9
+      ],
+      "height_m": 9.4,
+      "crown_radius_m": 1.71,
+      "trunk_cm": 48,
+      "pit_size_m": 1.75,
+      "pit_type": "Grille fonte ajourée",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 79,
+      "status": "arroser",
+      "status_label": "Arrosage conseillé",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-005",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        -4.43,
+        -3.13,
+        -48.13
+      ],
+      "height_m": 13.1,
+      "crown_radius_m": 1.51,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Bordure granit Casablanca",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 68,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-006",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        15.63,
+        -5.53,
+        -76.09
+      ],
+      "height_m": 10.8,
+      "crown_radius_m": 1.4,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Grille fonte ajourée",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 75,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-007",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        14.42,
+        -4.59,
+        -64.97
+      ],
+      "height_m": 12.1,
+      "crown_radius_m": 1.4,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Bordure granit Casablanca",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 64,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-008",
+      "species": "Phoenix canariensis",
+      "common_name": "Palmier des Canaries (Twin Center)",
+      "position_rub": [
+        -1.33,
+        2.67,
+        20.94
+      ],
+      "height_m": 10.0,
+      "crown_radius_m": 1.4,
+      "trunk_cm": 48,
+      "pit_size_m": 1.75,
+      "pit_type": "Grille fonte ajourée",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 71,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-009",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        14.85,
+        1.89,
+        12.07
+      ],
+      "height_m": 11.1,
+      "crown_radius_m": 1.4,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Grille fonte ajourée",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 67,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-010",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        28.38,
+        3.23,
+        28.53
+      ],
+      "height_m": 12.4,
+      "crown_radius_m": 3.53,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Grille fonte ajourée",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 63,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-011",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        25.21,
+        2.71,
+        22.24
+      ],
+      "height_m": 13.7,
+      "crown_radius_m": 1.4,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Bordure granit Casablanca",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 70,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-012",
+      "species": "Phoenix canariensis",
+      "common_name": "Palmier des Canaries (Twin Center)",
+      "position_rub": [
+        39.97,
+        3.27,
+        29.35
+      ],
+      "height_m": 10.6,
+      "crown_radius_m": 1.58,
+      "trunk_cm": 48,
+      "pit_size_m": 1.75,
+      "pit_type": "Grille fonte ajourée",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 77,
+      "status": "arroser",
+      "status_label": "Arrosage conseillé",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-013",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        1.07,
+        -5.55,
+        -76.71
+      ],
+      "height_m": 12.7,
+      "crown_radius_m": 1.4,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Grille fonte ajourée",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 73,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-014",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        19.1,
+        2.34,
+        17.6
+      ],
+      "height_m": 10.4,
+      "crown_radius_m": 1.4,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Bordure granit Casablanca",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 62,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-015",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        -0.35,
+        -1.17,
+        -24.76
+      ],
+      "height_m": 11.7,
+      "crown_radius_m": 1.69,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Bordure granit Casablanca",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 76,
+      "status": "elaguer",
+      "status_label": "Élagage préventif",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-016",
+      "species": "Phoenix canariensis",
+      "common_name": "Palmier des Canaries (Twin Center)",
+      "position_rub": [
+        -0.16,
+        -1.99,
+        -34.46
+      ],
+      "height_m": 11.2,
+      "crown_radius_m": 1.53,
+      "trunk_cm": 48,
+      "pit_size_m": 1.75,
+      "pit_type": "Grille fonte ajourée",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 65,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-017",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        12.35,
+        -2.28,
+        -37.52
+      ],
+      "height_m": 10.7,
+      "crown_radius_m": 1.4,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Bordure granit Casablanca",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 72,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-018",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        0.26,
+        -2.65,
+        -42.34
+      ],
+      "height_m": 12.0,
+      "crown_radius_m": 2.1,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Grille fonte ajourée",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 79,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    },
+    {
+      "id": "CAS-TWIN-019",
+      "species": "Washingtonia robusta",
+      "common_name": "Palmier éventail (Bd Al Massira)",
+      "position_rub": [
+        -8.14,
+        -3.38,
+        -51.26
+      ],
+      "height_m": 13.3,
+      "crown_radius_m": 1.4,
+      "trunk_cm": 38,
+      "pit_size_m": 1.75,
+      "pit_type": "Bordure granit Casablanca",
+      "grate_status": "Intacte · Relevé 3D réel",
+      "soil_moisture_pct": 68,
+      "status": "sain",
+      "status_label": "Sain · Position mesurée 3D",
+      "irrigation": "Goutte-à-goutte municipal",
+      "last_pruning": "Nov. 2026",
+      "zone": "Pilote 100m Twin Center ↔ Bd Al Massira",
+      "source": "detected_3d_photogrammetry"
+    }
+  ],
+  "metrics": {
+    "registered_cameras": 1095,
+    "video_directions": 5,
+    "hd_stills": 3,
+    "glb_size_mb": 7.12,
+    "triangles": 52426,
+    "textures_4k": 4,
+    "detected_trees": 19
+  }
+}

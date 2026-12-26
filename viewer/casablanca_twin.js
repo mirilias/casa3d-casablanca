@@ -600,8 +600,9 @@ function buildBotanicalTree(tree, sharedMats, sharedGeos, seed) {
   const rand = mulberry32(seed);
   const root = new THREE.Group();
   root.name = `chajarati_tree_${tree.id}`;
-  const [tx, , tz] = tree.position_rub;
-  root.position.set(tx, 0.18, tz);
+  const [tx, ty, tz] = tree.position_rub;
+  const baseY = tree.source === 'detected_3d_photogrammetry' && Number.isFinite(ty) ? ty + 0.04 : 0.18;
+  root.position.set(tx, baseY, tz);
 
   root.add(buildTreePit(tree, sharedMats));
 
@@ -1340,9 +1341,9 @@ function buildBoulevardInfrastructureAndTraffic(lampHeads) {
 // ============================================================
 // Main Entrypoint: Build Full Hybrid LOD3 Casablanca Scene
 // ============================================================
-export function createCasablancaHybridTwin(manifest) {
+export function createCasablancaHybridTwin(manifest, { treesOnly = false } = {}) {
   const root = new THREE.Group();
-  root.name = 'casablanca_hybrid_lod3_twin';
+  root.name = treesOnly ? 'casablanca_chajarati_trees_layer' : 'casablanca_hybrid_lod3_twin';
 
   const emissiveMats = [];
   const lampHeadMats = [];
@@ -1403,10 +1404,12 @@ export function createCasablancaHybridTwin(manifest) {
     ficusLeafDry: new THREE.MeshStandardMaterial({ color: 0x5d7838, roughness: 0.74 }),
   };
 
-  root.add(buildBoulevardInfrastructureAndTraffic(lampHeadMats));
-  root.add(buildTwinCenterComplex(emissiveMats));
-  root.add(buildOnomoAndZenHotels(emissiveMats));
-  root.add(buildBoulevardStreetwallAndCityContext(emissiveMats));
+  if (!treesOnly) {
+    root.add(buildBoulevardInfrastructureAndTraffic(lampHeadMats));
+    root.add(buildTwinCenterComplex(emissiveMats));
+    root.add(buildOnomoAndZenHotels(emissiveMats));
+    root.add(buildBoulevardStreetwallAndCityContext(emissiveMats));
+  }
 
   const treesGroup = new THREE.Group();
   treesGroup.name = 'chajarati_trees_3d';
