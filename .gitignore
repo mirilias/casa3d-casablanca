@@ -29,3 +29,12 @@ runs/
 .DS_Store
 .vscode/
 .idea/
+
+# Heavy Blender/UE5 generated binaries & downloaded CC0 textures (stored on GCS)
+blender_twin/textures/
+blender_twin/output/*.blend
+blender_twin/output/*.blend1
+blender_twin/output/ue5_export/
+blender_twin/renders/
+blender_twin/refs/
+
